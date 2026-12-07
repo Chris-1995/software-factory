@@ -39,6 +39,28 @@ def _print_result(values: dict) -> None:
         print(f"note: {values['error']}")
 
 
+def _stream(app, payload, config) -> dict:
+    """Print each node as it finishes, so a long run is not a black box."""
+    final: dict = {}
+    try:
+        for update in app.stream(payload, config, stream_mode="updates"):
+            for node, values in update.items():
+                if not isinstance(values, dict):
+                    continue
+                final.update(values)
+                status = values.get("status") or ""
+                print(f"[{node}] {status}", flush=True)
+                if values.get("error"):
+                    print(f"  {values['error']}", flush=True)
+    except KeyboardInterrupt:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the checkpoint keeps the rest
+        final.setdefault("status", "failed")
+        final.setdefault("error", str(exc))
+        print(f"[error] {exc}", flush=True)
+    return final
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     cfg = load()
     thread = thread_from_url(args.issue)
@@ -48,9 +70,9 @@ def cmd_run(args: argparse.Namespace) -> int:
     state = app.get_state(config)
     if state.values and not args.restart:
         print(f"resuming {thread}")
-        result = app.invoke(None, config)
+        result = _stream(app, None, config)
     else:
-        result = app.invoke({"issue_url": args.issue}, config)
+        result = _stream(app, {"issue_url": args.issue}, config)
     _print_result(result)
     return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 
@@ -61,7 +83,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     if thread.startswith("http"):
         thread = thread_from_url(thread)
     app = build(_checkpointer(cfg))
-    result = app.invoke(None, {"configurable": {"thread_id": thread}})
+    result = _stream(app, None, {"configurable": {"thread_id": thread}})
     _print_result(result)
     return 0
 
