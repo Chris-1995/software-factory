@@ -63,4 +63,7 @@ def run_gate(
         code = 124
 
     log_path.write_text(output, encoding="utf-8")
+    lowered = output.lower()
+    if code != 0 and ("not initialized" in lowered or "no gate" in lowered):
+        return GateResult(status="uninitialized", ok=False, output=output)
     return GateResult(status="passed" if code == 0 else "failed", ok=code == 0, output=output)
