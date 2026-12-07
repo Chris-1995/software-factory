@@ -6,13 +6,25 @@ machine. No token is stored in this repository.
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)")
+
 
 class GhError(RuntimeError):
     pass
+
+
+def parse_issue_url(url: str) -> tuple[str, int]:
+    match = ISSUE_URL.match(url.strip())
+    if not match:
+        raise GhError(f"not a GitHub issue URL: {url}")
+    owner, name, number = match.groups()
+    return f"{owner}/{name}", int(number)
 
 
 def _run(args: list[str], timeout: int = 120, cwd: Path | None = None) -> str:
@@ -23,7 +35,7 @@ def _run(args: list[str], timeout: int = 120, cwd: Path | None = None) -> str:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={"GIT_TERMINAL_PROMPT": "0", **__import__("os").environ},
+            env={"GIT_TERMINAL_PROMPT": "0", **os.environ},
         )
     except FileNotFoundError as exc:
         raise GhError("gh is not installed") from exc
@@ -45,6 +57,7 @@ class Issue:
 
 
 def issue(url: str) -> Issue:
+    repo, _ = parse_issue_url(url)
     data = json.loads(
         _run(
             [
@@ -53,13 +66,13 @@ def issue(url: str) -> Issue:
                 "view",
                 url,
                 "--json",
-                "number,title,body,url,state,repository",
+                "number,title,body,url,state",
             ]
         )
     )
     return Issue(
         url=data["url"],
-        repo=data["repository"]["nameWithOwner"],
+        repo=repo,
         number=int(data["number"]),
         title=data["title"],
         body=data.get("body") or "",

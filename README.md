@@ -4,8 +4,9 @@ A factory that turns a GitHub issue into a pull request: read the requirements,
 implement, review, open the PR, check it, and merge small reversible changes
 automatically.
 
-Status: first build. The graph, the issue parser, the worktree manager, the merge rule
-and the project knowledge base are in place; the first real run waits for GitHub login.
+Status: first build, repository created private on GitHub. The graph, the issue parser,
+the worktree manager, the merge rule and the project knowledge base are in place. The
+first real run on a target issue is still missing.
 
 ## Requirements
 
