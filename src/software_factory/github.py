@@ -1,0 +1,211 @@
+"""Thin wrapper around the GitHub CLI.
+
+Every GitHub operation goes through `gh`, which is authenticated once on the
+machine. No token is stored in this repository.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class GhError(RuntimeError):
+    pass
+
+
+def _run(args: list[str], timeout: int = 120, cwd: Path | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={"GIT_TERMINAL_PROMPT": "0", **__import__("os").environ},
+        )
+    except FileNotFoundError as exc:
+        raise GhError("gh is not installed") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GhError(f"gh timed out after {timeout}s: {' '.join(args[:4])}") from exc
+    if proc.returncode != 0:
+        raise GhError((proc.stderr or proc.stdout or "gh failed").strip())
+    return proc.stdout
+
+
+@dataclass
+class Issue:
+    url: str
+    repo: str
+    number: int
+    title: str
+    body: str
+    state: str
+
+
+def issue(url: str) -> Issue:
+    data = json.loads(
+        _run(
+            [
+                "gh",
+                "issue",
+                "view",
+                url,
+                "--json",
+                "number,title,body,url,state,repository",
+            ]
+        )
+    )
+    return Issue(
+        url=data["url"],
+        repo=data["repository"]["nameWithOwner"],
+        number=int(data["number"]),
+        title=data["title"],
+        body=data.get("body") or "",
+        state=data.get("state", "OPEN"),
+    )
+
+
+def default_branch(repo: str) -> str:
+    out = _run(
+        [
+            "gh",
+            "repo",
+            "view",
+            repo,
+            "--json",
+            "defaultBranchRef",
+            "--jq",
+            ".defaultBranchRef.name",
+        ]
+    )
+    return out.strip() or "main"
+
+
+def clone_url(repo: str) -> str:
+    return f"https://github.com/{repo}.git"
+
+
+def pr_for_branch(repo: str, branch: str) -> dict | None:
+    out = _run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--json",
+            "number,url,state,isDraft",
+        ]
+    )
+    items = json.loads(out)
+    return items[0] if items else None
+
+
+def create_pr(
+    repo: str,
+    head: str,
+    base: str,
+    title: str,
+    body_file: Path,
+    draft: bool = False,
+) -> str:
+    args = [
+        "gh",
+        "pr",
+        "create",
+        "--repo",
+        repo,
+        "--head",
+        head,
+        "--base",
+        base,
+        "--title",
+        title,
+        "--body-file",
+        str(body_file),
+    ]
+    if draft:
+        args.append("--draft")
+    return _run(args).strip()
+
+
+def edit_pr_body(repo: str, number: int, body_file: Path) -> None:
+    _run(["gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(body_file)])
+
+
+def merge_pr(repo: str, number: int) -> None:
+    _run(
+        [
+            "gh",
+            "pr",
+            "merge",
+            str(number),
+            "--repo",
+            repo,
+            "--squash",
+            "--delete-branch",
+        ],
+        timeout=180,
+    )
+
+
+def comment(repo: str, number: int, body: str) -> None:
+    _run(["gh", "pr", "comment", str(number), "--repo", repo, "--body", body])
+
+
+def add_label(repo: str, number: int, label: str) -> None:
+    try:
+        _run(["gh", "pr", "edit", str(number), "--repo", repo, "--add-label", label])
+    except GhError:
+        # A missing label must not fail a run.
+        pass
+
+
+def checks(repo: str, number: int) -> list[dict]:
+    try:
+        out = _run(
+            [
+                "gh",
+                "pr",
+                "checks",
+                str(number),
+                "--repo",
+                repo,
+                "--json",
+                "name,state,bucket",
+            ],
+            timeout=60,
+        )
+    except GhError:
+        return []
+    return json.loads(out or "[]")
+
+
+def wait_for_checks(repo: str, number: int, timeout_minutes: int) -> tuple[bool, list[dict]]:
+    """Poll the PR checks until green, failed, or the timeout is spent."""
+    import time
+
+    deadline = time.monotonic() + timeout_minutes * 60
+    last: list[dict] = []
+    empty_polls = 0
+    while time.monotonic() < deadline:
+        last = checks(repo, number)
+        if not last:
+            empty_polls += 1
+            if empty_polls >= 3:
+                return False, []
+        else:
+            empty_polls = 0
+            buckets = {item.get("bucket") for item in last}
+            if buckets <= {"pass", "skipping"}:
+                return True, last
+            if buckets & {"fail", "cancel"}:
+                return False, last
+        time.sleep(20)
+    return False, last

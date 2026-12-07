@@ -1,0 +1,80 @@
+# Software Factory
+
+A factory that turns a GitHub issue into a pull request: read the requirements,
+implement, review, open the PR, check it, and merge small reversible changes
+automatically.
+
+Status: first build. The graph, the issue parser, the worktree manager, the merge rule
+and the project knowledge base are in place; the first real run waits for GitHub login.
+
+## Requirements
+
+- Python 3.12 or newer
+- `opencode`, authenticated
+- `gh`, authenticated with `gh auth login`
+- Optional: `no-mistakes`. Without it every run ends as `needs_human`; nothing merges
+  automatically.
+
+## Setup
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e .
+gh auth login
+```
+
+`bin/factory` runs from the checkout without installing the package.
+
+## Commands
+
+```sh
+bin/factory run https://github.com/owner/repo/issues/42
+bin/factory status
+bin/factory resume owner__repo-42
+bin/factory kb projects
+bin/factory kb search my-project "how are migrations run"
+```
+
+## What a run does
+
+1. Reads the issue and maps it onto the contract. If neither a goal nor acceptance
+   criteria can be found, the run stops before touching a repository.
+2. Clones the repo once into `/mnt/oc-storage/factory/<repo>/repo.git` and creates a
+   worktree for the issue, on a `factory/<number>-<slug>` branch.
+3. Runs the implementer: `unslop` and `ponytail`, the smallest complete change, fast
+   local checks. The change is committed by the factory.
+4. Runs the reviewer: `ponytail-review`, `code-review`, an architecture pass over the
+   touched modules, and the project knowledge base. The verdict is a JSON file, not
+   prose. At most three rounds.
+5. Pushes the branch and opens the pull request, filled from `templates/pr.md`. After the
+   round limit the PR is a draft with the open findings.
+6. Runs the gate on the final commit (`no-mistakes axi run --skip push,pr,ci`).
+7. Waits for CI and applies the merge rule. Small, reversible changes merge; everything
+   else gets a comment and the `factory:needs-human` label.
+
+## State and logs
+
+Every run writes to `~/.local/state/software-factory/runs/<thread>/`:
+
+- `run.json`: current state
+- `implement.log`, `review.log`, `gate.log`
+- `prompts/`: the exact prompts sent to the agents
+- `review-<n>.json`, `pr-body.md`
+
+The LangGraph checkpoint is `~/.local/state/software-factory/checkpoints.sqlite`.
+`factory resume` continues from it.
+
+## Project knowledge
+
+Each target repo carries `.factory/knowledge/` as Markdown, committed with the code. The
+vector index lives in `.factory/knowledge/.index/` and is ignored. The
+`software-factory-knowledge` MCP server serves every registered project and is available
+in any opencode session; `~/.config/software-factory/projects.json` maps project names to
+checkouts.
+
+## Limits
+
+- The Pi orchestrates; builds and full tests run in the target repository's GitHub
+  pipeline. Local checks are fast checks only.
+- Auto-merge needs green CI. A repo without checks never auto-merges.
+- The gate is mandatory in practice: without `no-mistakes` installed, no run merges.

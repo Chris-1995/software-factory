@@ -1,0 +1,68 @@
+# Software Factory configuration.
+# Everything here is a default. A target repo may override roles, thresholds and
+# commands through its own .factory/config.toml.
+
+[paths]
+workspaces = "/mnt/oc-storage/factory"
+state = "~/.local/state/software-factory"
+
+[models]
+implementer = "opencode-go/deepseek-v4.1-flash"
+reviewer = "opencode-go/deepseek-v4.1-flash"
+gate = "opencode-go/deepseek-v4.1-flash"
+
+[run]
+max_rounds = 3
+timeout_minutes = 90
+
+[opencode]
+binary = "opencode"
+standalone = true
+
+[gate]
+binary = "no-mistakes"
+skip_steps = "push,pr,ci"
+
+[merge]
+require_ci = true
+ci_timeout_minutes = 30
+max_lines = 200
+max_files = 5
+
+blocked_paths = [
+  "migrations/",
+  "alembic/",
+  ".github/",
+  "infra/",
+  "terraform/",
+  "k8s/",
+  "helm/",
+  "auth/",
+  "secrets",
+  ".env",
+]
+
+blocked_files = [
+  "Dockerfile",
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "poetry.lock",
+  "uv.lock",
+  "Pipfile.lock",
+  "go.sum",
+  "Cargo.lock",
+]
+
+[knowledge]
+# Embeddings are shared with the machine knowledge base; only the index is new.
+model = "intfloat/multilingual-e5-small"
+model_file = "onnx/model_O4.onnx"
+model_cache = "/mnt/oc-storage/wissensdatenbank/modelle"
+dim = 384
+max_chars = 1200
+overlap_chars = 150
+prefix_query = "query: "
+prefix_passage = "passage: "

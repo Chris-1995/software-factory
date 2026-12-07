@@ -1,0 +1,186 @@
+"""Command line entry point."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+from .config import load
+from .graph import build
+from .models import RunState
+
+ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)")
+
+
+def thread_from_url(url: str) -> str:
+    match = ISSUE_URL.match(url.strip())
+    if not match:
+        raise SystemExit(f"not a GitHub issue URL: {url}")
+    owner, name, number = match.groups()
+    return f"{owner}__{name}-{number}"
+
+
+def _checkpointer(cfg):
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(cfg.state_dir / "checkpoints.sqlite", check_same_thread=False)
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    return SqliteSaver(conn)
+
+
+def _print_result(values: dict) -> None:
+    print(f"status: {values.get('status', 'unknown')}")
+    if values.get("pr_url"):
+        print(f"pull request: {values['pr_url']}")
+    if values.get("error"):
+        print(f"note: {values['error']}")
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = thread_from_url(args.issue)
+    app = build(_checkpointer(cfg))
+    config = {"configurable": {"thread_id": thread}}
+
+    state = app.get_state(config)
+    if state.values and not args.restart:
+        print(f"resuming {thread}")
+        result = app.invoke(None, config)
+    else:
+        result = app.invoke({"issue_url": args.issue}, config)
+    _print_result(result)
+    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = args.thread
+    if thread.startswith("http"):
+        thread = thread_from_url(thread)
+    app = build(_checkpointer(cfg))
+    result = app.invoke(None, {"configurable": {"thread_id": thread}})
+    _print_result(result)
+    return 0
+
+
+def cmd_status(_: argparse.Namespace) -> int:
+    cfg = load()
+    runs = cfg.state_dir / "runs"
+    if not runs.exists():
+        print("no runs yet")
+        return 0
+    rows = []
+    for path in sorted(runs.glob("*/run.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows.append(
+            (
+                path.parent.name,
+                data.get("status", "?"),
+                data.get("round", 0),
+                data.get("pr_url", ""),
+                data.get("error", ""),
+            )
+        )
+    if not rows:
+        print("no runs yet")
+        return 0
+    width = max(len(row[0]) for row in rows)
+    for name, status, round_number, url, error in rows:
+        line = f"{name:<{width}}  {status:<14} round {round_number}"
+        if url:
+            line += f"  {url}"
+        if error:
+            line += f"  ({error})"
+        print(line)
+    return 0
+
+
+def cmd_kb(args: argparse.Namespace) -> int:
+    from .kb import registry
+    from .kb.embedder import Embedder
+    from .kb.index import KnowledgeBase
+
+    cfg = load()
+    knowledge = cfg.get("knowledge", default={}) or {}
+    if args.kb_command == "projects":
+        print(json.dumps(registry.load()["projects"], indent=2, sort_keys=True))
+        return 0
+
+    checkout = registry.resolve(args.project)
+    if checkout is None:
+        raise SystemExit(f"project {args.project!r} is not registered")
+    base = KnowledgeBase(checkout, knowledge, Embedder(knowledge))
+
+    if args.kb_command == "ingest":
+        print(json.dumps(base.sync(force=args.force), indent=2))
+    elif args.kb_command == "search":
+        hits = base.search(args.query, limit=args.limit)
+        print(
+            json.dumps(
+                [
+                    {
+                        "path": hit.path,
+                        "start_line": hit.start_line,
+                        "end_line": hit.end_line,
+                        "score": round(hit.score, 4),
+                        "text": hit.text[:400],
+                    }
+                    for hit in hits
+                ],
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    elif args.kb_command == "status":
+        print(json.dumps(base.status(), indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="factory", description="Software Factory")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="work one GitHub issue")
+    run.add_argument("issue", help="GitHub issue URL")
+    run.add_argument("--restart", action="store_true", help="ignore an existing checkpoint")
+    run.set_defaults(func=cmd_run)
+
+    resume = sub.add_parser("resume", help="continue a run by thread id or issue URL")
+    resume.add_argument("thread")
+    resume.set_defaults(func=cmd_resume)
+
+    status = sub.add_parser("status", help="list runs")
+    status.set_defaults(func=cmd_status)
+
+    kb = sub.add_parser("kb", help="inspect a project knowledge base")
+    kb_sub = kb.add_subparsers(dest="kb_command", required=True)
+    kb_sub.add_parser("projects", help="list registered projects")
+    ingest = kb_sub.add_parser("ingest", help="rebuild the index")
+    ingest.add_argument("project")
+    ingest.add_argument("--force", action="store_true")
+    search = kb_sub.add_parser("search", help="search the index")
+    search.add_argument("project")
+    search.add_argument("query")
+    search.add_argument("--limit", type=int, default=5)
+    kb_status = kb_sub.add_parser("status", help="show index size")
+    kb_status.add_argument("project")
+    kb.set_defaults(func=cmd_kb)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        print("interrupted; the checkpoint is kept, resume with `factory resume <thread>`")
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
