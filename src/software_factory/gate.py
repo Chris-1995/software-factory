@@ -1,11 +1,12 @@
 """The no-mistakes gate.
 
 The factory has already pushed the branch and opened the pull request. The gate
-validates that final commit locally; push, PR and CI are skipped because the
-factory owns them. The result decides whether auto-merge may run.
+validates that final commit in a persistent checkout; push, PR and CI are skipped
+because the factory owns them. The result decides whether auto-merge may run.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -14,13 +15,35 @@ from pathlib import Path
 
 @dataclass
 class GateResult:
-    status: str  # "passed", "failed", "missing"
+    status: str  # "passed", "failed", "uninitialized", "missing"
     ok: bool
     output: str = ""
 
     @property
     def missing(self) -> bool:
         return self.status == "missing"
+
+
+def _call(args: list[str], cwd: Path, timeout: int) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={"GIT_TERMINAL_PROMPT": "0", **os.environ},
+        )
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {timeout // 60} minutes"
+    except OSError as exc:
+        return 127, str(exc)
+
+
+def _uninitialized(text: str) -> bool:
+    lowered = text.lower()
+    return "not initialized" in lowered or "no gate" in lowered
 
 
 def run_gate(
@@ -47,23 +70,19 @@ def run_gate(
         "--wait",
         "20m",
     ]
-    try:
-        proc = subprocess.run(
-            args,
-            cwd=str(worktree),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            env={"GIT_TERMINAL_PROMPT": "0", **__import__("os").environ},
+
+    code, output = _call(args, worktree, timeout)
+    if code != 0 and _uninitialized(output):
+        init_code, init_output = _call(
+            [binary, "init", "--skip-user-skill"], worktree, 300
         )
-        output = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-        code = proc.returncode
-    except subprocess.TimeoutExpired as exc:
-        output = f"gate timed out after {timeout // 60} minutes\n{exc}"
-        code = 124
+        output += f"\n\n--- no-mistakes init ({init_code}) ---\n{init_output}"
+        code, second = _call(args, worktree, timeout)
+        output += f"\n\n--- gate retry ({code}) ---\n{second}"
 
     log_path.write_text(output, encoding="utf-8")
-    lowered = output.lower()
-    if code != 0 and ("not initialized" in lowered or "no gate" in lowered):
+    if code == 0:
+        return GateResult(status="passed", ok=True, output=output)
+    if _uninitialized(output):
         return GateResult(status="uninitialized", ok=False, output=output)
-    return GateResult(status="passed" if code == 0 else "failed", ok=code == 0, output=output)
+    return GateResult(status="failed", ok=False, output=output)

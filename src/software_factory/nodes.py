@@ -319,17 +319,31 @@ def gate(state: RunState) -> dict:
         f"# Intent\n\n{state['title']}\n\n{contract}\n\n## Issue\n\n{state['body']}\n",
         encoding="utf-8",
     )
-    before = wt.git(["rev-parse", "HEAD"], cwd=Path(state["worktree"]))
-    result = gate_mod.run_gate(
-        Path(state["worktree"]), intent, cfg, run_dir / "gate.log"
-    )
-    after = wt.git(["rev-parse", "HEAD"], cwd=Path(state["worktree"]))
+    try:
+        workspace = wt.RepoWorkspace(
+            cfg.workspaces, state["repo"], github.clone_url(state["repo"])
+        )
+        gate_worktree = workspace.gate_checkout(state["branch"], state["base"])
+    except (github.GhError, wt.WorktreeError, OSError) as exc:
+        return {"status": "failed", "error": f"cannot prepare gate checkout: {exc}"}
+
+    before = wt.git(["rev-parse", "HEAD"], cwd=gate_worktree)
+    result = gate_mod.run_gate(gate_worktree, intent, cfg, run_dir / "gate.log")
+    after = wt.git(["rev-parse", "HEAD"], cwd=gate_worktree)
     if after != before:
         try:
-            _push(Path(state["worktree"]), state["branch"])
+            wt.git(
+                ["push", "origin", f"HEAD:refs/heads/{state['branch']}"],
+                cwd=gate_worktree,
+                timeout=600,
+            )
         except wt.WorktreeError:
             pass
-    updates = {"gate": result.status, "status": "gated"}
+    updates = {
+        "gate": result.status,
+        "gate_worktree": str(gate_worktree),
+        "status": "gated",
+    }
     _save(run_dir, {**state, **updates})
     return updates
 
@@ -377,7 +391,9 @@ def decide(state: RunState) -> dict:
                 f"{item.get('name')}={item.get('bucket')}" for item in checks
             ))
 
-    stats = merge.diff_stats(Path(state["worktree"]), f"origin/{state['base']}")
+    stats = merge.diff_stats(
+        Path(state.get("gate_worktree") or state["worktree"]), f"origin/{state['base']}"
+    )
     decision = merge.evaluate(
         stats,
         cfg,

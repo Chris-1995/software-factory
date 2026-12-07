@@ -124,6 +124,41 @@ class RepoWorkspace:
                 _git(["reset", "--hard", f"origin/{base}"], cwd=path)
         return path
 
+    def gate_checkout(self, branch: str, base: str) -> Path:
+        """A persistent detached checkout used only by the gate.
+
+        Reusing one path means `no-mistakes init` runs once per repository
+        instead of once per issue worktree.
+        """
+        path = self.dir / "gate"
+        with self._locked():
+            if not path.exists():
+                _git(
+                    [
+                        "--git-dir",
+                        str(self.bare),
+                        "worktree",
+                        "add",
+                        "--detach",
+                        str(path),
+                        f"origin/{base}",
+                    ]
+                )
+            _git(["fetch", "origin", base], cwd=path)
+            try:
+                _git(
+                    [
+                        "fetch",
+                        "origin",
+                        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+                    ],
+                    cwd=path,
+                )
+                _git(["checkout", "--detach", f"origin/{branch}"], cwd=path)
+            except WorktreeError:
+                _git(["checkout", "--detach", f"origin/{base}"], cwd=path)
+        return path
+
     def remove(self, path: Path) -> None:
         with self._locked():
             if not path.exists():
