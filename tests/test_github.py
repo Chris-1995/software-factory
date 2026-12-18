@@ -45,7 +45,6 @@ def test_checks_carry_run_id_from_details_url(monkeypatch):
             "name": "debug",
             "state": "COMPLETED",
             "bucket": "fail",
-            "details_url": "https://github.com/o/r/actions/runs/50338202236/job/155283474759",
             "run_id": "50338202236",
         }
     ]

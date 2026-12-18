@@ -248,7 +248,6 @@ def checks(repo: str, number: int) -> list[dict]:
                 "name": item.get("name") or item.get("context") or "",
                 "state": item.get("state") or item.get("status") or item.get("conclusion") or "",
                 "bucket": _bucket(item),
-                "details_url": details,
                 "run_id": _run_id(details),
             }
         )
@@ -280,11 +279,41 @@ def failure_logs(repo: str, items: list[dict], limit: int = 12000) -> str:
     return text
 
 
-def wait_for_checks(repo: str, number: int, timeout_minutes: int) -> tuple[bool, list[dict]]:
+def pr_head(repo: str, number: int) -> str:
+    try:
+        out = _run(
+            [
+                "gh",
+                "pr",
+                "view",
+                str(number),
+                "--repo",
+                repo,
+                "--json",
+                "headRefOid",
+                "--jq",
+                ".headRefOid",
+            ],
+            timeout=60,
+        )
+    except GhError:
+        return ""
+    return out.strip()
+
+
+def wait_for_checks(
+    repo: str, number: int, timeout_minutes: int, head: str | None = None
+) -> tuple[bool, list[dict]]:
     """Poll the PR checks until green, failed, or the timeout is spent."""
     import time
 
     deadline = time.monotonic() + timeout_minutes * 60
+    if head:
+        while time.monotonic() < deadline:
+            current = pr_head(repo, number)
+            if not current or current == head:
+                break
+            time.sleep(5)
     last: list[dict] = []
     empty_polls = 0
     while time.monotonic() < deadline:

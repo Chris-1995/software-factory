@@ -36,7 +36,9 @@ def _running_head(cwd: Path, binary: str) -> str:
         return ""
     if not re.search(r"^\s*status:\s*running\s*$", out, re.MULTILINE):
         return ""
-    match = re.search(r"^\s*head_sha:\s*([0-9a-fA-F]+)\s*$", out, re.MULTILINE)
+    match = re.search(r"^\s*head_sha:\s*([0-9a-fA-F]+)\s*$", out, re.MULTILINE) or re.search(
+        r"^\s*head:\s*([0-9a-fA-F]+)\s*$", out, re.MULTILINE
+    )
     return match.group(1) if match else ""
 
 
@@ -122,6 +124,10 @@ def run_gate(
         parts.append(
             f"--- aborted stale gate run for {running[:8]} ({abort_code}) ---\n{abort_output}"
         )
+        if abort_code != 0:
+            log = "\n\n".join(parts)
+            log_path.write_text(log, encoding="utf-8")
+            return GateResult(status="failed", ok=False, output=log)
 
     code, output = _call(args, worktree, remaining())
     parts.append(output)

@@ -6,7 +6,9 @@ cover the change) and may run a full build when the machine can take it, but not
 local decides the merge. CI does.
 
 The factory waits for the pull request checks before an auto-merge and stops as
-`needs_human` when they stay red.
+`needs_human` when they stay red. ADR 0011 adds the repair rounds: failing checks first
+become implementation rounds, and the run stops only when CI stays red after the round
+limit.
 
 ## Consequence
 

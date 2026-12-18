@@ -111,7 +111,7 @@ def test_check_ci_passes(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes.github,
         "wait_for_checks",
-        lambda repo, number, timeout: (True, [{"name": "python", "bucket": "pass"}]),
+        lambda repo, number, timeout, head=None: (True, [{"name": "python", "bucket": "pass"}]),
     )
     result = nodes.check_ci(state)
     assert result["status"] == "checks_passed"
@@ -123,7 +123,7 @@ def test_check_ci_failure_adds_finding_with_logs(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes.github,
         "wait_for_checks",
-        lambda repo, number, timeout: (
+        lambda repo, number, timeout, head=None: (
             False,
             [{"name": "debug", "bucket": "fail", "run_id": "123"}],
         ),
@@ -143,7 +143,7 @@ def test_check_ci_failure_adds_finding_with_logs(monkeypatch, tmp_path):
 def test_check_ci_without_checks_is_missing(monkeypatch, tmp_path):
     state = _ci_state(tmp_path)
     monkeypatch.setattr(
-        nodes.github, "wait_for_checks", lambda repo, number, timeout: (False, [])
+        nodes.github, "wait_for_checks", lambda repo, number, timeout, head=None: (False, [])
     )
     result = nodes.check_ci(state)
     assert result["status"] == "checks_missing"
@@ -173,7 +173,7 @@ def test_check_ci_pending_is_timeout(monkeypatch, tmp_path):
     monkeypatch.setattr(
         nodes.github,
         "wait_for_checks",
-        lambda repo, number, timeout: (
+        lambda repo, number, timeout, head=None: (
             False,
             [{"name": "debug", "bucket": "pending"}],
         ),

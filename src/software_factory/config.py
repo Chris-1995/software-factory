@@ -60,10 +60,7 @@ class Config:
 
     @property
     def local_build(self) -> bool:
-        value = self.get("run", "local_build", default=True)
-        if isinstance(value, bool):
-            return value
-        return str(value).strip().lower() not in {"0", "false", "no", "off"}
+        return bool(self.get("run", "local_build", default=True))
 
 
 def load(

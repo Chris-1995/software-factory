@@ -62,6 +62,15 @@ def _build_note(cfg) -> str:
     )
 
 
+def _head_of(path: str | None) -> str:
+    if not path:
+        return ""
+    try:
+        return wt.git(["rev-parse", "HEAD"], cwd=Path(path))
+    except wt.WorktreeError:
+        return ""
+
+
 def _findings_text(findings: list[dict]) -> str:
     if not findings:
         return ""
@@ -353,7 +362,8 @@ def check_ci(state: RunState) -> dict:
         return updates
 
     timeout = int(cfg.get("merge", "ci_timeout_minutes", default=30))
-    ci_ok, items = github.wait_for_checks(state["repo"], pr_number, timeout)
+    head = _head_of(state.get("worktree"))
+    ci_ok, items = github.wait_for_checks(state["repo"], pr_number, timeout, head=head)
     if ci_ok:
         updates = {"ci": "passed", "ci_summary": "", "status": "checks_passed"}
         _save(run_dir, {**state, **updates})
@@ -478,8 +488,12 @@ def decide(state: RunState) -> dict:
 
     ci_ok = True
     if bool(cfg.get("merge", "require_ci", default=True)) and pr_number:
+        head = _head_of(state.get("gate_worktree") or state.get("worktree"))
         ci_ok, checks = github.wait_for_checks(
-            state["repo"], pr_number, int(cfg.get("merge", "ci_timeout_minutes", default=30))
+            state["repo"],
+            pr_number,
+            int(cfg.get("merge", "ci_timeout_minutes", default=30)),
+            head=head,
         )
         if not ci_ok:
             return stop("CI is not green: " + ", ".join(
