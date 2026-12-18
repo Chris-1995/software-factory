@@ -9,8 +9,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+WAIT = "20m"
 
 
 @dataclass
@@ -36,7 +39,7 @@ def _call(args: list[str], cwd: Path, timeout: int) -> tuple[int, str]:
         )
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
     except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout // 60} minutes"
+        return 124, f"timed out after {max(1, timeout // 60)} minutes"
     except OSError as exc:
         return 127, str(exc)
 
@@ -44,6 +47,16 @@ def _call(args: list[str], cwd: Path, timeout: int) -> tuple[int, str]:
 def _uninitialized(text: str) -> bool:
     lowered = text.lower()
     return "not initialized" in lowered or "no gate" in lowered
+
+
+def _bounded_wait_elapsed(text: str) -> bool:
+    """True when `axi run --wait` ended while the daemon run keeps going."""
+    lowered = text.lower()
+    return (
+        "elapsed while driving the run" in lowered
+        or "run: running" in lowered
+        or lowered.startswith("run: running")
+    )
 
 
 def run_gate(
@@ -58,6 +71,7 @@ def run_gate(
 
     skip = str(config.get("gate", "skip_steps", default="push,pr,ci"))
     timeout = int(config.get("run", "timeout_minutes", default=90)) * 60
+    deadline = time.monotonic() + timeout
     args = [
         binary,
         "axi",
@@ -68,21 +82,37 @@ def run_gate(
         skip,
         "--yes",
         "--wait",
-        "20m",
+        WAIT,
     ]
+    init_args = [binary, "init", "--skip-user-skill"]
 
-    code, output = _call(args, worktree, timeout)
+    def remaining() -> int:
+        return max(1, int(deadline - time.monotonic()))
+
+    parts: list[str] = []
+
+    code, output = _call(args, worktree, remaining())
+    parts.append(output)
+
     if code != 0 and _uninitialized(output):
-        init_code, init_output = _call(
-            [binary, "init", "--skip-user-skill"], worktree, 300
-        )
-        output += f"\n\n--- no-mistakes init ({init_code}) ---\n{init_output}"
-        code, second = _call(args, worktree, timeout)
-        output += f"\n\n--- gate retry ({code}) ---\n{second}"
+        init_code, init_output = _call(init_args, worktree, min(300, remaining()))
+        parts.append(f"--- no-mistakes init ({init_code}) ---\n{init_output}")
+        if init_code == 0:
+            code, output = _call(args, worktree, remaining())
+            parts.append(f"--- gate retry ({code}) ---\n{output}")
+        else:
+            code, output = init_code, init_output
 
-    log_path.write_text(output, encoding="utf-8")
+    # A bounded `--wait` hold ending is not a failed run. Reattach while the
+    # daemon run is still going; only the overall timeout ends the loop.
+    while code != 0 and _bounded_wait_elapsed(output) and time.monotonic() < deadline:
+        code, output = _call(args, worktree, remaining())
+        parts.append(f"--- gate reattach ({code}) ---\n{output}")
+
+    log = "\n\n".join(parts)
+    log_path.write_text(log, encoding="utf-8")
     if code == 0:
-        return GateResult(status="passed", ok=True, output=output)
+        return GateResult(status="passed", ok=True, output=log)
     if _uninitialized(output):
-        return GateResult(status="uninitialized", ok=False, output=output)
-    return GateResult(status="failed", ok=False, output=output)
+        return GateResult(status="uninitialized", ok=False, output=log)
+    return GateResult(status="failed", ok=False, output=log)
