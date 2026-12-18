@@ -154,9 +154,10 @@ class RepoWorkspace:
                     ],
                     cwd=path,
                 )
-                _git(["checkout", "--detach", f"origin/{branch}"], cwd=path)
+                # The gate refuses a detached HEAD, so check out a local branch.
+                _git(["checkout", "-B", f"gate/{branch}", f"origin/{branch}"], cwd=path)
             except WorktreeError:
-                _git(["checkout", "--detach", f"origin/{base}"], cwd=path)
+                _git(["checkout", "-B", f"gate/{base}", f"origin/{base}"], cwd=path)
         return path
 
     def remove(self, path: Path) -> None:

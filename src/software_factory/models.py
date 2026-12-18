@@ -35,7 +35,7 @@ class Verdict:
 
     @property
     def approved(self) -> bool:
-        return self.verdict == "approve" and not self.findings
+        return self.verdict == "approve"
 
 
 class RunState(TypedDict, total=False):

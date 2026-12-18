@@ -149,7 +149,27 @@ def create_pr(
 
 
 def edit_pr_body(repo: str, number: int, body_file: Path) -> None:
-    _run(["gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(body_file)])
+    # `gh pr edit` fetches projectCards over GraphQL and fails on deprecated
+    # classic projects, so update the body through the REST API.
+    _run(
+        [
+            "gh",
+            "api",
+            "-X",
+            "PATCH",
+            f"repos/{repo}/pulls/{number}",
+            "-F",
+            f"body=@{body_file}",
+        ]
+    )
+
+
+def mark_ready(repo: str, number: int) -> None:
+    try:
+        _run(["gh", "pr", "ready", str(number), "--repo", repo])
+    except GhError:
+        # A pull request that is already ready makes gh exit non-zero.
+        pass
 
 
 def merge_pr(repo: str, number: int) -> None:

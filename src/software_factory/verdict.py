@@ -55,8 +55,8 @@ def load(path: Path) -> Verdict:
                 line=item.get("line"),
             )
         )
-    if raw_verdict == "approve" and findings:
-        raise VerdictError("verdict is approve but findings are present")
+    if raw_verdict == "approve" and any(f.severity == "must_fix" for f in findings):
+        raise VerdictError("verdict is approve but a must_fix finding is present")
     return Verdict(
         verdict=raw_verdict,
         summary=str(data.get("summary", "")),

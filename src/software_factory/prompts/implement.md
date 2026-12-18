@@ -25,7 +25,8 @@ Round {{round}} of {{max_rounds}}
 4. Run the fast checks this repository documents: formatter check, linter, type check,
    and the tests that cover the change. Do not start a full build or a full test suite;
    CI owns that. If a check cannot run on this machine, say so instead of hiding it.
-5. Do not push, do not open a pull request, do not rewrite history.
+5. Do not commit, push or open a pull request, and do not rewrite history. Leave the
+   changes in the working tree.
 6. Keep the project knowledge base current. If `.factory/knowledge/README.md` is still
    the stub, replace it with what you found: stack, build and test commands, conventions
    that are not obvious from the code. Later runs append only what is new and durable.

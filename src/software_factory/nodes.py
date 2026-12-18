@@ -55,6 +55,12 @@ def _findings_text(findings: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _ahead_of_base(worktree: Path, base: str) -> bool:
+    """True when HEAD carries commits that origin/<base> does not."""
+    count = wt.git(["rev-list", "--count", f"origin/{base}..HEAD"], cwd=worktree)
+    return int(count or 0) > 0
+
+
 def _commit(worktree: Path, message: str) -> str | None:
     if not wt.git(["status", "--porcelain"], cwd=worktree).strip():
         return None
@@ -207,7 +213,8 @@ def implement(state: RunState) -> dict:
     except wt.WorktreeError as exc:
         return {"status": "failed", "error": f"cannot commit: {exc}"}
     if commit is None and round_number == 0:
-        return {"status": "failed", "error": "the agent changed nothing"}
+        if not _ahead_of_base(Path(state["worktree"]), state["base"]):
+            return {"status": "failed", "error": "the agent changed nothing"}
 
     updates = {"status": "implemented"}
     _save(Path(state["run_dir"]), {**state, **updates})
@@ -291,6 +298,8 @@ def open_pr(state: RunState) -> dict:
         existing = github.pr_for_branch(state["repo"], state["branch"])
         if existing:
             github.edit_pr_body(state["repo"], existing["number"], body)
+            if not draft:
+                github.mark_ready(state["repo"], existing["number"])
             number, url = existing["number"], existing["url"]
         else:
             url = github.create_pr(
