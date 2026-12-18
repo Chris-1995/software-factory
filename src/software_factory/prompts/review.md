@@ -28,7 +28,7 @@ Round {{round}} of {{max_rounds}}
 ```json
 {
   "verdict": "approve",
-  "summary": "one paragraph",
+  "summary": "one paragraph for the pull request reader: what the change does and whether it meets the acceptance criteria, in the third person, without a personal merge verdict",
   "findings": [
     {
       "severity": "must_fix",

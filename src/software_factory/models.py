@@ -55,6 +55,7 @@ class RunState(TypedDict, total=False):
     findings: list[dict]
     verdict: str
     summary: str
+    implement_summary: str
     pr_number: int
     pr_url: str
     draft: bool

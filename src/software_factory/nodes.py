@@ -118,13 +118,17 @@ def _push(worktree: Path, branch: str) -> None:
 
 
 def _pr_body(state: RunState, cfg) -> Path:
-    summary = state.get("summary") or f"Implements #{state.get('issue_number')}."
+    summary = (
+        state.get("implement_summary")
+        or state.get("summary")
+        or f"Implements #{state.get('issue_number')}."
+    )
     changes = wt.git(
         ["log", "--oneline", f"origin/{state['base']}..HEAD"], cwd=Path(state["worktree"])
     )
     findings = ""
-    if state.get("draft") and state.get("findings"):
-        findings = "\n## Open review findings\n\n" + "\n".join(
+    if state.get("findings"):
+        findings = "\n## Open findings\n\n" + "\n".join(
             f"- {item.get('title')}" for item in state["findings"]
         )
     template = (PACKAGE_ROOT / "templates" / "pr.md").read_text(encoding="utf-8")
@@ -248,6 +252,9 @@ def implement(state: RunState) -> dict:
             return {"status": "failed", "error": "the agent changed nothing"}
 
     updates = {"status": "implemented"}
+    summary = result.output.strip()
+    if summary:
+        updates["implement_summary"] = summary
     _save(Path(state["run_dir"]), {**state, **updates})
     return updates
 

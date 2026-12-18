@@ -183,6 +183,48 @@ def test_check_ci_pending_is_timeout(monkeypatch, tmp_path):
     assert result["ci"] == "timeout"
 
 
+def test_implement_stores_the_summary(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+
+    def change(worktree: Path):
+        (worktree / "a.txt").write_text("two\n")
+
+    def run(role, prompt, cwd, model, run_dir, timeout_minutes, **kwargs):
+        change(Path(cwd))
+        return opencode.AgentResult(
+            role=role,
+            ok=True,
+            exit_code=0,
+            output="Changed a.txt and ran the checks.\n",
+            error="",
+            log_path=Path("log"),
+            seconds=0.0,
+        )
+
+    monkeypatch.setattr(opencode, "run", run)
+    result = nodes.implement(_state(tmp_path, repo))
+    assert result["implement_summary"] == "Changed a.txt and ran the checks."
+
+
+def test_pr_body_uses_implement_summary_and_lists_findings(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-m", "change")
+    state = _state(tmp_path, repo)
+    state["base"] = "main"
+    state["summary"] = "Reviewer voice: the change meets the criteria and I would merge it."
+    state["implement_summary"] = "Implements the chat screen."
+    state["findings"] = [{"title": "knowledge still lists the old client"}]
+
+    body = nodes._pr_body(state, None).read_text(encoding="utf-8")
+
+    assert "Implements the chat screen." in body
+    assert "I would merge it" not in body
+    assert "## Open findings" in body
+    assert "- knowledge still lists the old client" in body
+
+
 def test_decide_stops_when_ci_failed(monkeypatch, tmp_path):
     repo = _repo(tmp_path)
     state = _state(tmp_path, repo)
