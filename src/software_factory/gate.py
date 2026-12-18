@@ -7,6 +7,7 @@ because the factory owns them. The result decides whether auto-merge may run.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -14,6 +15,29 @@ from dataclasses import dataclass
 from pathlib import Path
 
 WAIT = "20m"
+
+
+def _skip_steps(config) -> str:
+    skip = str(config.get("gate", "skip_steps", default="push,pr,ci"))
+    steps = [part.strip() for part in skip.split(",") if part.strip()]
+    if not config.local_build and "test" not in steps:
+        steps.append("test")
+    return ",".join(steps)
+
+
+def _head(cwd: Path) -> str:
+    code, out = _call(["git", "rev-parse", "HEAD"], cwd, 30)
+    return out.strip() if code == 0 else ""
+
+
+def _running_head(cwd: Path, binary: str) -> str:
+    code, out = _call([binary, "axi", "status"], cwd, 60)
+    if code != 0:
+        return ""
+    if not re.search(r"^\s*status:\s*running\s*$", out, re.MULTILINE):
+        return ""
+    match = re.search(r"^\s*head_sha:\s*([0-9a-fA-F]+)\s*$", out, re.MULTILINE)
+    return match.group(1) if match else ""
 
 
 @dataclass
@@ -69,7 +93,7 @@ def run_gate(
     if shutil.which(binary) is None:
         return GateResult(status="missing", ok=False, output=f"{binary} is not installed")
 
-    skip = str(config.get("gate", "skip_steps", default="push,pr,ci"))
+    skip = _skip_steps(config)
     timeout = int(config.get("run", "timeout_minutes", default=90)) * 60
     deadline = time.monotonic() + timeout
     args = [
@@ -90,6 +114,14 @@ def run_gate(
         return max(1, int(deadline - time.monotonic()))
 
     parts: list[str] = []
+
+    head = _head(worktree)
+    running = _running_head(worktree, binary)
+    if running and head and not (head.startswith(running) or running.startswith(head)):
+        abort_code, abort_output = _call([binary, "axi", "abort"], worktree, 60)
+        parts.append(
+            f"--- aborted stale gate run for {running[:8]} ({abort_code}) ---\n{abort_output}"
+        )
 
     code, output = _call(args, worktree, remaining())
     parts.append(output)

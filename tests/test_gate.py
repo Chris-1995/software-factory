@@ -9,10 +9,14 @@ CONFIG = Config(
 )
 
 
-def _run(tmp_path, monkeypatch, script):
+def _run(tmp_path, monkeypatch, script, status="run:\n  status: completed\n  head_sha: aaaaaaaaaaaa\n", head="aaaaaaaaaaaa"):
     calls = []
 
     def fake_call(args, cwd, timeout):
+        if args[:2] == ["git", "rev-parse"]:
+            return 0, head + "\n"
+        if args[1:3] == ["axi", "status"]:
+            return 0, status
         calls.append(list(args))
         return script(len(calls), args)
 
@@ -77,8 +81,70 @@ def test_bounded_wait_stops_at_overall_timeout(tmp_path, monkeypatch):
         )
 
     calls = []
-    monkeypatch.setattr(gate, "_call", lambda args, cwd, timeout: (calls.append(args), script(len(calls), args))[1])
+
+    def fake_call(args, cwd, timeout):
+        if args[:2] == ["git", "rev-parse"]:
+            return 0, "aaaaaaaaaaaa\n"
+        if args[1:3] == ["axi", "status"]:
+            return 0, "run:\n  status: completed\n  head_sha: aaaaaaaaaaaa\n"
+        calls.append(args)
+        return script(len(calls), args)
+
+    monkeypatch.setattr(gate, "_call", fake_call)
     monkeypatch.setattr(gate.shutil, "which", lambda binary: "/usr/bin/no-mistakes")
     result = gate.run_gate(tmp_path, tmp_path / "intent.md", config, tmp_path / "gate.log")
     assert result.status == "failed"
     assert len(calls) == 1
+
+
+def test_local_build_false_skips_test_step(tmp_path, monkeypatch):
+    config = Config(
+        raw={
+            "gate": {"binary": "no-mistakes", "skip_steps": "push,pr,ci"},
+            "run": {"timeout_minutes": 90, "local_build": False},
+        }
+    )
+
+    def script(call, args):
+        return 0, "run: completed\n"
+
+    calls = []
+
+    def fake_call(args, cwd, timeout):
+        if args[:2] == ["git", "rev-parse"]:
+            return 0, "aaaaaaaaaaaa\n"
+        if args[1:3] == ["axi", "status"]:
+            return 0, "run:\n  status: completed\n  head_sha: aaaaaaaaaaaa\n"
+        calls.append(args)
+        return script(len(calls), args)
+
+    monkeypatch.setattr(gate, "_call", fake_call)
+    monkeypatch.setattr(gate.shutil, "which", lambda binary: "/usr/bin/no-mistakes")
+    result = gate.run_gate(tmp_path, tmp_path / "intent.md", config, tmp_path / "gate.log")
+    assert result.status == "passed"
+    skip = calls[0][calls[0].index("--skip") + 1]
+    assert skip == "push,pr,ci,test"
+
+
+def test_stale_running_gate_is_aborted(tmp_path, monkeypatch):
+    def script(call, args):
+        if args[1:3] == ["axi", "abort"]:
+            return 0, "run aborted"
+        return 0, "run: completed\n"
+
+    status = "run:\n  status: running\n  head_sha: bbbbbbbbbbbb\n"
+    result, calls, log = _run(tmp_path, monkeypatch, script, status=status)
+    assert result.status == "passed"
+    assert calls[0][1:3] == ["axi", "abort"]
+    assert calls[1][1:3] == ["axi", "run"]
+    assert "aborted stale gate run" in log
+
+
+def test_running_gate_at_same_head_is_not_aborted(tmp_path, monkeypatch):
+    def script(call, args):
+        return 0, "run: completed\n"
+
+    status = "run:\n  status: running\n  head_sha: aaaaaaaaaaaa\n"
+    result, calls, _ = _run(tmp_path, monkeypatch, script, status=status)
+    assert result.status == "passed"
+    assert calls[0][1:3] == ["axi", "run"]

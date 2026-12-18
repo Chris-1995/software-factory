@@ -2,6 +2,7 @@ import subprocess
 from pathlib import Path
 
 from software_factory import nodes, opencode
+from software_factory.config import Config
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -83,3 +84,116 @@ def test_no_change_fails(monkeypatch, tmp_path):
     result = nodes.implement(_state(tmp_path, repo))
     assert result["status"] == "failed"
     assert "changed nothing" in result["error"]
+
+
+def test_build_note_follows_local_build_flag():
+    buildable = Config(raw={"run": {"local_build": True}})
+    not_buildable = Config(raw={"run": {"local_build": False}})
+    assert "Run the fast checks" in nodes._build_note(buildable)
+    assert "cannot build" in nodes._build_note(not_buildable)
+    assert "CI owns the build" in nodes._build_note(not_buildable)
+
+
+def _ci_state(tmp_path: Path) -> dict:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    return {
+        "repo": "owner/repo",
+        "pr_number": 7,
+        "run_dir": str(run_dir),
+        "findings": [],
+        "worktree": str(tmp_path),
+    }
+
+
+def test_check_ci_passes(monkeypatch, tmp_path):
+    state = _ci_state(tmp_path)
+    monkeypatch.setattr(
+        nodes.github,
+        "wait_for_checks",
+        lambda repo, number, timeout: (True, [{"name": "python", "bucket": "pass"}]),
+    )
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_passed"
+    assert result["ci"] == "passed"
+
+
+def test_check_ci_failure_adds_finding_with_logs(monkeypatch, tmp_path):
+    state = _ci_state(tmp_path)
+    monkeypatch.setattr(
+        nodes.github,
+        "wait_for_checks",
+        lambda repo, number, timeout: (
+            False,
+            [{"name": "debug", "bucket": "fail", "run_id": "123"}],
+        ),
+    )
+    monkeypatch.setattr(
+        nodes.github,
+        "failure_logs",
+        lambda repo, items: "e: unresolved reference Closed",
+    )
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_failed"
+    assert result["ci"] == "failed"
+    assert result["findings"][-1]["title"] == "CI is not green: debug=fail"
+    assert "unresolved reference Closed" in result["findings"][-1]["detail"]
+
+
+def test_check_ci_without_checks_is_missing(monkeypatch, tmp_path):
+    state = _ci_state(tmp_path)
+    monkeypatch.setattr(
+        nodes.github, "wait_for_checks", lambda repo, number, timeout: (False, [])
+    )
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_missing"
+    assert result["ci"] == "missing"
+
+
+def test_check_ci_skips_when_not_required(monkeypatch, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".factory").mkdir(parents=True)
+    (repo / ".factory" / "config.toml").write_text(
+        "[merge]\nrequire_ci = false\n", encoding="utf-8"
+    )
+    state = _ci_state(tmp_path)
+    state["worktree"] = str(repo)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("wait_for_checks should not run")
+
+    monkeypatch.setattr(nodes.github, "wait_for_checks", fail)
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_skipped"
+    assert result["ci"] == "skipped"
+
+
+def test_check_ci_pending_is_timeout(monkeypatch, tmp_path):
+    state = _ci_state(tmp_path)
+    monkeypatch.setattr(
+        nodes.github,
+        "wait_for_checks",
+        lambda repo, number, timeout: (
+            False,
+            [{"name": "debug", "bucket": "pending"}],
+        ),
+    )
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_pending"
+    assert result["ci"] == "timeout"
+
+
+def test_decide_stops_when_ci_failed(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _state(tmp_path, repo)
+    state["pr_number"] = 7
+    state["ci"] = "failed"
+    state["ci_summary"] = "CI is not green: debug=fail"
+    comments = []
+    labels = []
+    monkeypatch.setattr(nodes.github, "comment", lambda *args: comments.append(args))
+    monkeypatch.setattr(nodes.github, "add_label", lambda *args: labels.append(args))
+    result = nodes.decide(state)
+    assert result["status"] == "needs_human"
+    assert "CI is not green" in result["error"]
+    assert comments and labels

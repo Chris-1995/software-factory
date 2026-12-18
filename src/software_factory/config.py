@@ -58,15 +58,30 @@ class Config:
     def timeout_minutes(self) -> int:
         return int(self.get("run", "timeout_minutes", default=90))
 
+    @property
+    def local_build(self) -> bool:
+        value = self.get("run", "local_build", default=True)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() not in {"0", "false", "no", "off"}
 
-def load(path: Path | str | None = None, repo: Path | None = None) -> Config:
-    """Load factory.toml, then merge a target repo's .factory/config.toml."""
+
+def load(
+    path: Path | str | None = None,
+    repo: Path | None = None,
+    project: str | None = None,
+) -> Config:
+    """Load factory.toml, project overrides, then a target repo's .factory/config.toml."""
     base_path = Path(path) if path else PACKAGE_ROOT / "factory.toml"
     raw: dict = {}
     source: Path | None = None
     if base_path.exists():
         raw = tomllib.loads(base_path.read_text(encoding="utf-8"))
         source = base_path
+    if project:
+        override = (raw.get("projects") or {}).get(project)
+        if isinstance(override, dict):
+            raw = deep_merge(raw, override)
     if repo is not None:
         override_path = Path(repo) / ".factory" / "config.toml"
         if override_path.exists():

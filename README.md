@@ -43,15 +43,21 @@ bin/factory kb search my-project "how are migrations run"
 2. Clones the repo once into `/mnt/oc-storage/factory/<repo>/repo.git` and creates a
    worktree for the issue, on a `factory/<number>-<slug>` branch.
 3. Runs the implementer: `unslop` and `ponytail`, the smallest complete change, fast
-   local checks. The change is committed by the factory.
+   local checks when the machine can build the repo (`run.local_build`). The change is
+   committed by the factory.
 4. Runs the reviewer: `ponytail-review`, `code-review`, an architecture pass over the
    touched modules, and the project knowledge base. The verdict is a JSON file, not
    prose. At most three rounds.
 5. Pushes the branch and opens the pull request, filled from `templates/pr.md`. After the
    round limit the PR is a draft with the open findings.
-6. Runs the gate on the final commit (`no-mistakes axi run --skip push,pr,ci`).
-7. Waits for CI and applies the merge rule. Small, reversible changes merge; everything
-   else gets a comment and the `factory:needs-human` label.
+6. Waits for CI on the pull request. Failing checks are fed back as findings into another
+   implementation round, up to the round limit; a repo without checks or checks that do
+   not finish in time stops for a human.
+7. Runs the gate on the final commit after CI is green (`no-mistakes axi run --skip
+   push,pr,ci`). When the machine cannot build the repo (`local_build = false`), the
+   gate also skips its local test step.
+8. Applies the merge rule. Small, reversible changes merge; everything else gets a
+   comment and the `factory:needs-human` label.
 
 ## State and logs
 
@@ -63,7 +69,8 @@ Every run writes to `~/.local/state/software-factory/runs/<thread>/`:
 - `review-<n>.json`, `pr-body.md`
 
 The LangGraph checkpoint is `~/.local/state/software-factory/checkpoints.sqlite`.
-`factory resume` continues from it.
+`factory resume` continues from it. A run can outlast a shell or session timeout; after
+the process stops, `factory resume <thread>` picks up from the last finished node.
 
 ## Project knowledge
 
@@ -77,7 +84,14 @@ checkouts.
 
 - The Pi orchestrates; builds and full tests run in the target repository's GitHub
   pipeline. Local checks are fast checks only.
+- `run.local_build` (default `true`) says whether this machine can build the target
+  repo. Set it to `false` in a project override or the target repo's
+  `.factory/config.toml` when the toolchain is missing (Android on the Pi, for example).
+  The implementer then skips the build, failing CI checks become implementation rounds,
+  and the gate skips its local test step.
 - Auto-merge needs green CI. A repo without checks never auto-merges.
 - The gate is mandatory in practice: without `no-mistakes` installed, no run merges.
   The factory keeps one persistent gate checkout per branch and runs `no-mistakes init`
-  there the first time; if that fails, the run stops for a human.
+  there the first time; if that fails, the run stops for a human. Before starting, the
+  gate aborts a stale `no-mistakes` run whose commit differs from the checked-out head,
+  so a resumed run does not hang on an old commit.

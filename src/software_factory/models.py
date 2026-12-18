@@ -62,5 +62,7 @@ class RunState(TypedDict, total=False):
     error: str
     gate: str
     gate_worktree: str
+    ci: str
+    ci_summary: str
     merge_reasons: list[str]
     merged: bool

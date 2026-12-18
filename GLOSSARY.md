@@ -38,6 +38,11 @@ _Avoid_: checkout, working copy
 The check of the final commit by `no-mistakes` before a merge.
 _Avoid_: check, validation
 
+**Local build**:
+Whether the machine that runs the **factory** can build the target repo (`run.local_build`).
+When false, CI owns the build and failing checks become implementation rounds.
+_Avoid_: local CI, offline build
+
 **Approval**:
 A human decision a **run** needs when **reversibility** is uncertain or the **rounds**
 are used up.

@@ -41,10 +41,31 @@ def _contract_text(state: RunState) -> str:
     return issue_mod.render_contract(contract)
 
 
+def _config(state: RunState):
+    worktree = state.get("worktree")
+    return load(repo=Path(worktree) if worktree else None, project=state.get("repo"))
+
+
+def _build_note(cfg) -> str:
+    if cfg.local_build:
+        return (
+            "Run the fast checks this repository documents: formatter check, linter, "
+            "type check, and the tests that cover the change. Do not start a full build "
+            "or a full test suite; CI owns that. If a check cannot run on this machine, "
+            "say so instead of hiding it."
+        )
+    return (
+        "This machine cannot build this repository, so CI owns the build. Run only the "
+        "checks that work here without the missing toolchain, do not attempt the build, "
+        "and say in your summary which checks you could not run. The factory feeds "
+        "failing CI logs into the next round."
+    )
+
+
 def _findings_text(findings: list[dict]) -> str:
     if not findings:
         return ""
-    lines = ["## Findings from the previous review", ""]
+    lines = ["## Findings from the previous round", ""]
     for item in findings:
         where = item.get("file") or ""
         if item.get("line"):
@@ -176,7 +197,7 @@ def prepare(state: RunState) -> dict:
 
 
 def implement(state: RunState) -> dict:
-    cfg = load()
+    cfg = _config(state)
     round_number = int(state.get("round", 0))
     prompt = _render(
         "implement",
@@ -190,6 +211,7 @@ def implement(state: RunState) -> dict:
             "contract": _contract_text(state),
             "body": state["body"],
             "findings": _findings_text(state.get("findings", [])),
+            "build": _build_note(cfg),
         },
     )
     result = opencode.run(
@@ -207,7 +229,7 @@ def implement(state: RunState) -> dict:
 
     message = f"Implement #{state['issue_number']}: {state['title']}"
     if round_number:
-        message = f"Address review findings for #{state['issue_number']} (round {round_number + 1})"
+        message = f"Address findings for #{state['issue_number']} (round {round_number + 1})"
     try:
         commit = _commit(Path(state["worktree"]), message)
     except wt.WorktreeError as exc:
@@ -222,7 +244,7 @@ def implement(state: RunState) -> dict:
 
 
 def review(state: RunState) -> dict:
-    cfg = load()
+    cfg = _config(state)
     round_number = int(state.get("round", 0)) + 1
     review_path = Path(state["run_dir"]) / f"review-{round_number}.json"
     if review_path.exists():
@@ -294,7 +316,7 @@ def open_pr(state: RunState) -> dict:
     try:
         _commit(worktree, f"Finalize #{state['issue_number']}")
         _push(worktree, state["branch"])
-        body = _pr_body({**state, "draft": draft}, load())
+        body = _pr_body({**state, "draft": draft}, _config(state))
         existing = github.pr_for_branch(state["repo"], state["branch"])
         if existing:
             github.edit_pr_body(state["repo"], existing["number"], body)
@@ -319,8 +341,69 @@ def open_pr(state: RunState) -> dict:
     return updates
 
 
+def check_ci(state: RunState) -> dict:
+    cfg = _config(state)
+    run_dir = Path(state["run_dir"])
+    pr_number = int(state.get("pr_number", 0))
+    if not pr_number:
+        return {"status": "failed", "error": "no pull request to check"}
+    if not bool(cfg.get("merge", "require_ci", default=True)):
+        updates = {"ci": "skipped", "ci_summary": "", "status": "checks_skipped"}
+        _save(run_dir, {**state, **updates})
+        return updates
+
+    timeout = int(cfg.get("merge", "ci_timeout_minutes", default=30))
+    ci_ok, items = github.wait_for_checks(state["repo"], pr_number, timeout)
+    if ci_ok:
+        updates = {"ci": "passed", "ci_summary": "", "status": "checks_passed"}
+        _save(run_dir, {**state, **updates})
+        return updates
+
+    names = ", ".join(
+        f"{item.get('name')}={item.get('bucket')}" for item in items
+    ) or "no checks reported"
+    if not items:
+        updates = {
+            "ci": "missing",
+            "ci_summary": "CI has no checks",
+            "status": "checks_missing",
+        }
+        _save(run_dir, {**state, **updates})
+        return updates
+
+    failing = [item for item in items if item.get("bucket") in {"fail", "cancel"}]
+    if not failing:
+        updates = {
+            "ci": "timeout",
+            "ci_summary": f"CI did not finish in time: {names}",
+            "status": "checks_pending",
+        }
+        _save(run_dir, {**state, **updates})
+        return updates
+
+    logs = github.failure_logs(state["repo"], failing)
+    detail = f"Failing checks: {names}."
+    if logs:
+        detail += "\n\n" + logs
+    finding = {
+        "severity": "must_fix",
+        "title": f"CI is not green: {names}",
+        "detail": detail,
+        "file": None,
+        "line": None,
+    }
+    updates = {
+        "ci": "failed",
+        "ci_summary": f"CI is not green: {names}",
+        "findings": list(state.get("findings", [])) + [finding],
+        "status": "checks_failed",
+    }
+    _save(run_dir, {**state, **updates})
+    return updates
+
+
 def gate(state: RunState) -> dict:
-    cfg = load()
+    cfg = _config(state)
     run_dir = Path(state["run_dir"])
     contract = _contract_text(state)
     intent = run_dir / "gate-intent.md"
@@ -358,7 +441,7 @@ def gate(state: RunState) -> dict:
 
 
 def decide(state: RunState) -> dict:
-    cfg = load()
+    cfg = _config(state)
     run_dir = Path(state["run_dir"])
     pr_number = int(state.get("pr_number", 0))
 
@@ -386,6 +469,9 @@ def decide(state: RunState) -> dict:
         updates = {"status": "needs_human", "merged": False}
         _save(run_dir, {**state, **updates})
         return updates
+
+    if state.get("ci") in {"failed", "missing", "timeout"}:
+        return stop(state.get("ci_summary") or f"CI is {state.get('ci')}")
 
     if state.get("gate") != "passed":
         return stop(f"gate is {state.get('gate', 'unknown')}")

@@ -30,6 +30,25 @@ def after_review(state: RunState) -> str:
     return "implement"
 
 
+def after_open_pr(state: RunState) -> str:
+    if state.get("status") == "failed":
+        return "end"
+    if state.get("draft"):
+        return "decide"
+    return "checks"
+
+
+def after_checks(state: RunState) -> str:
+    if state.get("status") == "failed":
+        return "end"
+    if state.get("ci") in {"passed", "skipped"}:
+        return "gate"
+    if state.get("ci") == "failed":
+        if int(state.get("round", 0)) < int(state.get("max_rounds", 3)):
+            return "implement"
+    return "decide"
+
+
 def build(checkpointer=None):
     graph = StateGraph(RunState)
     graph.add_node("load_issue", nodes.load_issue)
@@ -37,6 +56,7 @@ def build(checkpointer=None):
     graph.add_node("implement", nodes.implement)
     graph.add_node("review", nodes.review)
     graph.add_node("open_pr", nodes.open_pr)
+    graph.add_node("checks", nodes.check_ci)
     graph.add_node("gate", nodes.gate)
     graph.add_node("decide", nodes.decide)
 
@@ -51,7 +71,16 @@ def build(checkpointer=None):
     graph.add_conditional_edges(
         "review", after_review, {"implement": "implement", "open_pr": "open_pr", "end": END}
     )
-    graph.add_edge("open_pr", "gate")
+    graph.add_conditional_edges(
+        "open_pr",
+        after_open_pr,
+        {"checks": "checks", "decide": "decide", "end": END},
+    )
+    graph.add_conditional_edges(
+        "checks",
+        after_checks,
+        {"implement": "implement", "gate": "gate", "decide": "decide", "end": END},
+    )
     graph.add_edge("gate", "decide")
     graph.add_edge("decide", END)
     return graph.compile(checkpointer=checkpointer)

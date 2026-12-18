@@ -14,6 +14,10 @@ gate = "opencode-go/deepseek-v4.1-flash"
 [run]
 max_rounds = 3
 timeout_minutes = 90
+# True when this machine can build and test the target repo. When false, GitHub CI
+# owns the build: failing checks become implementation rounds and the gate skips its
+# local test step. A target repo can override this in .factory/config.toml.
+local_build = true
 
 [opencode]
 binary = "opencode"
@@ -66,3 +70,7 @@ max_chars = 1200
 overlap_chars = 150
 prefix_query = "query: "
 prefix_passage = "passage: "
+
+# Per-project overrides. The Pi cannot build Android; CI owns that build.
+[projects."Chris-1995/agent-everywhere".run]
+local_build = false

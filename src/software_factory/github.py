@@ -212,6 +212,11 @@ def _bucket(item: dict) -> str:
     return "pending"
 
 
+def _run_id(url: str) -> str:
+    match = re.search(r"/actions/runs/(\d+)", url or "")
+    return match.group(1) if match else ""
+
+
 def checks(repo: str, number: int) -> list[dict]:
     # `gh pr checks --json` does not exist in every gh release (2.46 has no
     # --json), so read the rollup through `gh pr view`.
@@ -237,14 +242,42 @@ def checks(repo: str, number: int) -> list[dict]:
         return []
     result = []
     for item in data.get("statusCheckRollup") or []:
+        details = item.get("detailsUrl") or item.get("targetUrl") or ""
         result.append(
             {
                 "name": item.get("name") or item.get("context") or "",
                 "state": item.get("state") or item.get("status") or item.get("conclusion") or "",
                 "bucket": _bucket(item),
+                "details_url": details,
+                "run_id": _run_id(details),
             }
         )
     return result
+
+
+def failure_logs(repo: str, items: list[dict], limit: int = 12000) -> str:
+    """Return the failing check logs, truncated so the implementer prompt stays small."""
+    run_ids: list[str] = []
+    for item in items:
+        if item.get("bucket") not in {"fail", "cancel"}:
+            continue
+        run_id = item.get("run_id") or ""
+        if run_id and run_id not in run_ids:
+            run_ids.append(run_id)
+    parts: list[str] = []
+    for run_id in run_ids:
+        try:
+            out = _run(
+                ["gh", "run", "view", run_id, "--repo", repo, "--log-failed"],
+                timeout=120,
+            )
+        except GhError as exc:
+            out = f"could not read logs for run {run_id}: {exc}"
+        parts.append(out.strip())
+    text = "\n\n".join(part for part in parts if part)
+    if len(text) > limit:
+        text = text[-limit:]
+    return text
 
 
 def wait_for_checks(repo: str, number: int, timeout_minutes: int) -> tuple[bool, list[dict]]:
