@@ -125,12 +125,14 @@ class RepoWorkspace:
         return path
 
     def gate_checkout(self, branch: str, base: str) -> Path:
-        """A persistent detached checkout used only by the gate.
+        """A per-branch checkout used only by the gate.
 
-        Reusing one path means `no-mistakes init` runs once per repository
-        instead of once per issue worktree.
+        Each run gets its own path. A shared path let two concurrent runs
+        overwrite each other's branch while the gate or the merge decision was
+        still reading it.
         """
-        path = self.dir / "gate"
+        name = "gate-" + re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-")
+        path = self.dir / name
         with self._locked():
             if not path.exists():
                 _git(
@@ -157,7 +159,10 @@ class RepoWorkspace:
                 # The gate refuses a detached HEAD, so check out a local branch.
                 _git(["checkout", "-B", f"gate/{branch}", f"origin/{branch}"], cwd=path)
             except WorktreeError:
-                _git(["checkout", "-B", f"gate/{base}", f"origin/{base}"], cwd=path)
+                _git(
+                    ["checkout", "-B", f"gate/fallback-{name}", f"origin/{base}"],
+                    cwd=path,
+                )
         return path
 
     def remove(self, path: Path) -> None:

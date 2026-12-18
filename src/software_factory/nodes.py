@@ -424,6 +424,8 @@ def decide(state: RunState) -> dict:
             cfg.workspaces, state["repo"], github.clone_url(state["repo"])
         )
         workspace.remove(Path(state["worktree"]))
+        if state.get("gate_worktree"):
+            workspace.remove(Path(state["gate_worktree"]))
     except wt.WorktreeError:
         pass
 

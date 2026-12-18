@@ -79,5 +79,5 @@ checkouts.
   pipeline. Local checks are fast checks only.
 - Auto-merge needs green CI. A repo without checks never auto-merges.
 - The gate is mandatory in practice: without `no-mistakes` installed, no run merges.
-  The factory keeps one persistent gate checkout per repo and runs `no-mistakes init`
+  The factory keeps one persistent gate checkout per branch and runs `no-mistakes init`
   there the first time; if that fails, the run stops for a human.
