@@ -200,24 +200,51 @@ def add_label(repo: str, number: int, label: str) -> None:
         pass
 
 
+def _bucket(item: dict) -> str:
+    conclusion = str(item.get("conclusion") or "").upper()
+    state = str(item.get("state") or "").upper()
+    if conclusion in {"SUCCESS", "NEUTRAL", "SKIPPED"} or state == "SUCCESS":
+        return "pass"
+    if conclusion in {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"} or state in {"FAILURE", "ERROR"}:
+        return "fail"
+    if conclusion == "CANCELLED" or state == "CANCELLED":
+        return "cancel"
+    return "pending"
+
+
 def checks(repo: str, number: int) -> list[dict]:
+    # `gh pr checks --json` does not exist in every gh release (2.46 has no
+    # --json), so read the rollup through `gh pr view`.
     try:
         out = _run(
             [
                 "gh",
                 "pr",
-                "checks",
+                "view",
                 str(number),
                 "--repo",
                 repo,
                 "--json",
-                "name,state,bucket",
+                "statusCheckRollup",
             ],
             timeout=60,
         )
     except GhError:
         return []
-    return json.loads(out or "[]")
+    try:
+        data = json.loads(out or "{}")
+    except json.JSONDecodeError:
+        return []
+    result = []
+    for item in data.get("statusCheckRollup") or []:
+        result.append(
+            {
+                "name": item.get("name") or item.get("context") or "",
+                "state": item.get("state") or item.get("status") or item.get("conclusion") or "",
+                "bucket": _bucket(item),
+            }
+        )
+    return result
 
 
 def wait_for_checks(repo: str, number: int, timeout_minutes: int) -> tuple[bool, list[dict]]:
