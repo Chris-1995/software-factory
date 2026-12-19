@@ -200,6 +200,74 @@ def add_label(repo: str, number: int, label: str) -> None:
         pass
 
 
+def set_issue_status(repo: str, number: int, status_name: str) -> bool:
+    """Move a GitHub issue to a planning status such as "In progress".
+
+    Looks the status up by name on the repository first, so a repository without
+    planning status fields or with another vocabulary is left untouched.
+    """
+    owner, name = repo.split("/", 1)
+    query = """
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        issue(number: $number) { id status { name } }
+        planningStatuses(first: 50) { nodes { id name } }
+      }
+    }
+    """
+    out = _run(
+        [
+            "gh",
+            "api",
+            "graphql",
+            "-f",
+            f"query={query}",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+            "-F",
+            f"number={number}",
+        ]
+    )
+    data = json.loads(out)["data"]["repository"]
+    issue = data.get("issue") or {}
+    issue_id = issue.get("id")
+    wanted = status_name.strip().casefold()
+    statuses = (data.get("planningStatuses") or {}).get("nodes") or []
+    status_id = next(
+        (
+            item.get("id")
+            for item in statuses
+            if str(item.get("name", "")).strip().casefold() == wanted
+        ),
+        None,
+    )
+    if not issue_id or not status_id:
+        return False
+    mutation = """
+    mutation($issueId: ID!, $statusId: ID!) {
+      setIssueStatus(input: {issueId: $issueId, statusId: $statusId}) {
+        issue { number status { name } }
+      }
+    }
+    """
+    _run(
+        [
+            "gh",
+            "api",
+            "graphql",
+            "-f",
+            f"query={mutation}",
+            "-f",
+            f"issueId={issue_id}",
+            "-f",
+            f"statusId={status_id}",
+        ]
+    )
+    return True
+
+
 def _bucket(item: dict) -> str:
     conclusion = str(item.get("conclusion") or "").upper()
     state = str(item.get("state") or "").upper()

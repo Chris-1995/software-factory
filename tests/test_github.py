@@ -68,3 +68,53 @@ def test_failure_logs_reads_failed_runs_and_truncates(monkeypatch):
     )
     assert calls == [["gh", "run", "view", "123", "--repo", "o/r", "--log-failed"]]
     assert text == "x" * 16 + "TAIL"
+
+
+def test_set_issue_status_finds_the_status_by_name(monkeypatch):
+    calls = []
+    responses = [
+        {
+            "data": {
+                "repository": {
+                    "issue": {"id": "I_1", "status": {"name": "Backlog"}},
+                    "planningStatuses": {
+                        "nodes": [
+                            {"id": "IS_1", "name": "Backlog"},
+                            {"id": "IS_2", "name": "In progress"},
+                        ]
+                    },
+                }
+            }
+        },
+        {"data": {"setIssueStatus": {"issue": {"number": 7, "status": {"name": "In progress"}}}}},
+    ]
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return json.dumps(responses.pop(0))
+
+    monkeypatch.setattr(github, "_run", fake_run)
+    assert github.set_issue_status("o/r", 7, "In progress") is True
+    assert calls[0][:3] == ["gh", "api", "graphql"]
+    assert any("IS_2" in arg for arg in calls[1])
+    assert any("I_1" in arg for arg in calls[1])
+
+
+def test_set_issue_status_skips_an_unknown_status(monkeypatch):
+    calls = []
+    payload = {
+        "data": {
+            "repository": {
+                "issue": {"id": "I_1", "status": {"name": "Backlog"}},
+                "planningStatuses": {"nodes": [{"id": "IS_1", "name": "Backlog"}]},
+            }
+        }
+    }
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return json.dumps(payload)
+
+    monkeypatch.setattr(github, "_run", fake_run)
+    assert github.set_issue_status("o/r", 7, "In progress") is False
+    assert len(calls) == 1

@@ -145,6 +145,14 @@ def _pr_body(state: RunState, cfg) -> Path:
     return path
 
 
+def _set_issue_status(repo: str, number: int, name: str) -> None:
+    """Best-effort issue status; a repository without it must not fail the run."""
+    try:
+        github.set_issue_status(repo, number, name)
+    except github.GhError:
+        pass
+
+
 def load_issue(state: RunState) -> dict:
     cfg = load()
     try:
@@ -198,6 +206,7 @@ def prepare(state: RunState) -> dict:
     except (github.GhError, wt.WorktreeError, OSError) as exc:
         return {"status": "failed", "error": f"cannot prepare workspace: {exc}"}
 
+    _set_issue_status(state["repo"], state["issue_number"], "In progress")
     updates = {
         "base": base,
         "branch": branch,
@@ -352,6 +361,7 @@ def open_pr(state: RunState) -> dict:
     except (github.GhError, wt.WorktreeError, OSError) as exc:
         return {"status": "failed", "error": f"cannot open pull request: {exc}"}
 
+    _set_issue_status(state["repo"], state["issue_number"], "In review")
     updates = {"pr_number": number, "pr_url": url, "draft": draft, "status": "pr_open"}
     _save(Path(state["run_dir"]), {**state, **updates})
     return updates

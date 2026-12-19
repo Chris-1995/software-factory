@@ -41,15 +41,17 @@ bin/factory kb search my-project "how are migrations run"
 1. Reads the issue and maps it onto the contract. If neither a goal nor acceptance
    criteria can be found, the run stops before touching a repository.
 2. Clones the repo once into `/mnt/oc-storage/factory/<repo>/repo.git` and creates a
-   worktree for the issue, on a `factory/<number>-<slug>` branch.
+   worktree for the issue, on a `factory/<number>-<slug>` branch. The issue's planning
+   status moves to `In progress` when the worktree is ready.
 3. Runs the implementer: `unslop` and `ponytail`, the smallest complete change, fast
    local checks when the machine can build the repo (`run.local_build`). The change is
    committed by the factory.
 4. Runs the reviewer: `ponytail-review`, `code-review`, an architecture pass over the
    touched modules, and the project knowledge base. The verdict is a JSON file, not
    prose. At most three rounds.
-5. Pushes the branch and opens the pull request, filled from `templates/pr.md`. After the
-   round limit the PR is a draft with the open findings.
+5. Pushes the branch and opens the pull request, filled from `templates/pr.md`. The
+   issue's planning status moves to `In review`. After the round limit the PR is a draft
+   with the open findings.
 6. Waits for CI on the pull request. Failing checks are fed back as findings into another
    implementation round, up to the round limit; a repo without checks or checks that do
    not finish in time stops for a human.
