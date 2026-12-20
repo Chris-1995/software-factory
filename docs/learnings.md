@@ -1,0 +1,40 @@
+# Learnings from factory runs
+
+Short notes from real runs on target repositories. Add to this file when a run
+teaches something the next run would otherwise repeat.
+
+## 2026-12-20, agent-everywhere #68 (phone Markdown, emulator E2E)
+
+- The Android emulator job in `agent-everywhere` takes about 7 minutes per CI round
+  (`debug` about 2 minutes, `emulator-e2e` about 4.5 minutes after it). One round
+  does not fit in a short wait; budget several rounds.
+- The Pi cannot run Gradle or the Android SDK. Kotlin and Compose changes are only
+  verified by GitHub Actions, so plan for several fix-and-push cycles.
+- Download the `phone-e2e-results` artifact from the failed run
+  (`gh run download <run-id> -R <owner>/<repo> -n phone-e2e-results -D <dir>`). It
+  contains the JUnit XML with the full stack trace, `logcat.txt` and screenshots.
+  The tail of the log shows the failure name, the XML shows the test line.
+- Compose E2E flake seen in #68: `IllegalStateException: No compose hierarchies found
+  in the app` from `fetchSemanticsNodes()`. It fires when an activity start or an
+  `onNewIntent` delivery briefly pauses the activity and no Compose root is
+  attached. Wait helpers must catch that exception and return "not there yet" so
+  `waitUntil` retries until the timeout. Do not call `fetchSemanticsNodes()` outside
+  such a helper.
+- After a failed test, `ActivityScenario.close()` in `@After` starts
+  `InstrumentationActivityInvoker$EmptyActivity` and destroys the activity. If the
+  log shows that activity, the test has already failed and teardown is running; the
+  real failure is earlier.
+- When the factory stops at `needs_human` because CI is red, the branch and pull
+  request stay. Fix on the same worktree/branch and push; GitHub Actions reruns on
+  the PR. Do not start a new factory run for the same issue.
+- The three factory rounds are a limit on the factory loop, not on manual fix
+  iterations after the factory stops.
+- A server restart can kill the running factory process. The LangGraph checkpoint
+  in `~/.local/state/software-factory/checkpoints.sqlite` keeps finished nodes, so
+  `bin/factory resume <thread>` continues. If a node failed on a transient opencode
+  tool error (`tool Unknown failed`), the graph has `next: ()`. Reset the state to
+  the node before it (`app.update_state(config, {"status": "implemented", "error":
+  None}, as_node="implement")`) and resume to retry the review step.
+- The auto-merge threshold is 200 changed lines and 5 files. A change above it
+  (like #68 with about 300 lines and 10 files) ends as `needs_human` even with green
+  CI; the merge is the human's.
