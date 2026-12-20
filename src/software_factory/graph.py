@@ -53,6 +53,7 @@ def _tracked(name: str, fn):
     """Remember the node that just ran so `factory retry` can rerun a failed one."""
 
     def node(state):
+        print(f"[{name}] start", flush=True)
         updates = fn(state)
         if not isinstance(updates, dict):
             return updates

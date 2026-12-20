@@ -291,3 +291,55 @@ def test_review_reruns_when_the_old_verdict_is_for_another_commit(monkeypatch, t
 
     assert result["summary"] == "fresh"
     assert (run_dir / "review-1.head").read_text().strip() == _git(repo, "rev-parse", "HEAD")
+
+
+def test_check_ci_conflict_says_to_merge_main(monkeypatch, tmp_path):
+    state = _ci_state(tmp_path)
+    monkeypatch.setattr(nodes.github, "wait_for_checks", lambda *a, **k: (False, []))
+    monkeypatch.setattr(nodes.github, "pr_merge_state", lambda repo, number: ("CONFLICTING", "DIRTY"))
+    result = nodes.check_ci(state)
+    assert result["status"] == "checks_conflict"
+    assert result["ci"] == "conflict"
+    assert "conflicts with main" in result["ci_summary"]
+
+
+def test_sync_branch_merges_when_behind(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_git(args, cwd=None, timeout=0):
+        calls.append(list(args))
+        if args[0] == "merge-base":
+            raise nodes.wt.WorktreeError("behind")
+        if args[0] == "rev-parse":
+            return "abc123"
+        return ""
+
+    monkeypatch.setattr(nodes.wt, "git", fake_git)
+    state, detail = nodes._sync_branch(tmp_path, "main", "factory/1-x")
+    assert state == "merged"
+    assert detail == "abc123"
+    assert any("merge" in call and "--no-edit" in call for call in calls)
+    assert any(call[0] == "push" for call in calls)
+
+
+def test_sync_branch_reports_conflict_and_aborts(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_git(args, cwd=None, timeout=0):
+        calls.append(list(args))
+        if args[0] == "merge-base":
+            raise nodes.wt.WorktreeError("behind")
+        if "-c" in args:
+            raise nodes.wt.WorktreeError("CONFLICT")
+        return ""
+
+    monkeypatch.setattr(nodes.wt, "git", fake_git)
+    state, detail = nodes._sync_branch(tmp_path, "main", "factory/1-x")
+    assert state == "conflict"
+    assert "conflicts with origin/main" in detail
+    assert any("--abort" in call for call in calls)
+
+
+def test_sync_branch_current_does_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(nodes.wt, "git", lambda args, cwd=None, timeout=0: "")
+    assert nodes._sync_branch(tmp_path, "main", "factory/1-x") == ("current", "")

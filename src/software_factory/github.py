@@ -390,6 +390,31 @@ def pr_head(repo: str, number: int) -> str:
     return out.strip()
 
 
+def pr_merge_state(repo: str, number: int) -> tuple[str, str]:
+    """Return (mergeable, mergeStateStatus) for a pull request, or empty strings."""
+    try:
+        out = _run(
+            [
+                "gh",
+                "pr",
+                "view",
+                str(number),
+                "--repo",
+                repo,
+                "--json",
+                "mergeable,mergeStateStatus",
+            ],
+            timeout=60,
+        )
+    except GhError:
+        return "", ""
+    try:
+        data = json.loads(out or "{}")
+    except json.JSONDecodeError:
+        return "", ""
+    return str(data.get("mergeable") or ""), str(data.get("mergeStateStatus") or "")
+
+
 def wait_for_checks(
     repo: str, number: int, timeout_minutes: int, head: str | None = None
 ) -> tuple[bool, list[dict]]:

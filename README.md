@@ -30,9 +30,14 @@ gh auth login
 
 ```sh
 bin/factory run https://github.com/owner/repo/issues/42
+bin/factory run https://github.com/owner/repo/issues/42 --rounds 6
+bin/factory batch --detach https://github.com/owner/repo/issues/42 https://github.com/owner/repo/issues/43
 bin/factory status
+bin/factory why owner__repo-42
 bin/factory resume owner__repo-42
 bin/factory retry owner__repo-42
+bin/factory continue owner__repo-42 --rounds 3
+bin/factory merge owner__repo-42
 bin/factory kb projects
 bin/factory kb search my-project "how are migrations run"
 ```
@@ -55,12 +60,23 @@ bin/factory kb search my-project "how are migrations run"
    with the open findings.
 6. Waits for CI on the pull request. Failing checks are fed back as findings into another
    implementation round, up to the round limit; a repo without checks or checks that do
-   not finish in time stops for a human.
+   not finish in time stops for a human. A conflicting pull request reports `PR conflicts
+   with <base>` instead of a blank `no checks`; the factory then waits for a human to
+   merge the base branch.
 7. Runs the gate on the final commit after CI is green (`no-mistakes axi run --skip
    push,pr,ci`). When the machine cannot build the repo (`local_build = false`), the
    gate also skips its local test step.
-8. Applies the merge rule. Small, reversible changes merge; everything else gets a
-   comment and the `factory:needs-human` label.
+8. Catches the branch up with `origin/<base>` (merge, push, wait for CI) when strict branch
+   protection requires an up-to-date branch, then applies the merge rule. Small,
+   reversible changes merge; everything else gets a deterministic report and the
+   `factory:needs-human` label.
+
+A `needs_human` stop whose only reasons are the size thresholds (review approved, CI
+green, gate passed) is a policy stop. `factory why <thread>` names it and `factory merge
+<thread>` merges it after the human has looked at the diff. Any other stop can be
+given more rounds with `factory continue <thread> --rounds N`. `bin/factory batch` runs
+several issues in order and `--detach` starts the batch in a `systemd-run --user` unit
+so a server restart does not kill it; the log goes to `<state>/batches/`.
 
 ## State and logs
 
@@ -101,4 +117,6 @@ checkouts.
   The factory keeps one persistent gate checkout per branch and runs `no-mistakes init`
   there the first time; if that fails, the run stops for a human. Before starting, the
   gate aborts a stale `no-mistakes` run whose commit differs from the checked-out head,
-  so a resumed run does not hang on an old commit.
+  and recovers a blocked branch sync with `no-mistakes axi sync --recover --keep-local`,
+  so a resumed run does not hang on an old commit or stale gate state. A parked gate is
+  reported as `gate is parked` and needs an answer through `no-mistakes`.

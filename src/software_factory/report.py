@@ -6,6 +6,7 @@ report is stored in run.json, posted as the pull request comment and printed by
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -31,7 +32,11 @@ def build(state: dict, reasons: list[str], stats=None) -> dict:
         }
         for item in state.get("findings", [])
     ]
-    return {"reasons": list(reasons), "what_was_done": done, "open_findings": findings}
+    report = {"reasons": list(reasons), "what_was_done": done, "open_findings": findings}
+    if is_policy_stop({**state, "status": "needs_human", "findings": state.get("findings", []),
+                       "needs_human": {"reasons": list(reasons)}}):
+        report["kind"] = "policy"
+    return report
 
 
 def reasons_from_state(values: dict) -> list[str]:
@@ -64,6 +69,26 @@ def reasons_from_state(values: dict) -> list[str]:
     return reasons
 
 
+_THRESHOLD_RE = re.compile(r"^\d+ (changed lines|files) exceed \d+$")
+
+
+def is_policy_stop(values: dict) -> bool:
+    """True when the only reasons are the auto-merge size thresholds.
+
+    Review approved, CI is green, the gate passed and the pull request is ready;
+    only `changed lines` or `files` exceed the configured limit. Such a stop can
+    be merged with `factory merge` after a human looks at the diff.
+    """
+    if values.get("status") != "needs_human":
+        return False
+    if values.get("verdict") != "approve" or values.get("draft"):
+        return False
+    if values.get("ci") != "passed" or values.get("gate") != "passed":
+        return False
+    reasons = reasons_from_state(values)
+    return bool(reasons) and all(_THRESHOLD_RE.match(reason) for reason in reasons)
+
+
 def _diff_stats(values: dict):
     try:
         from . import merge
@@ -81,7 +106,10 @@ def load_report(values: dict) -> dict:
     """Return the stored report, or rebuild it deterministically from the state."""
     stored = values.get("needs_human")
     if isinstance(stored, dict) and stored.get("reasons"):
-        return stored
+        report = dict(stored)
+        if "kind" not in report and is_policy_stop(values):
+            report["kind"] = "policy"
+        return report
     reasons = reasons_from_state(values)
     stats = None if "changed_lines" in (stored or {}).get("what_was_done", {}) else _diff_stats(values)
     return build(values, reasons, stats)
@@ -92,6 +120,14 @@ def render(report: dict, heading: str = "Factory needs a human.") -> str:
     reasons = report.get("reasons") or []
     lines += [f"- {reason}" for reason in reasons] or ["- not recorded"]
     done = report.get("what_was_done", {})
+    kind = report.get("kind")
+    if kind == "policy":
+        lines += [
+            "",
+            "Policy stop: review approved, CI green and the gate passed; only the "
+            "auto-merge size limits hold it back. Review the diff and merge with "
+            "`bin/factory merge <thread>`.",
+        ]
     lines += ["", "What was done:"]
     lines.append(f"- rounds: {done.get('round', 0)}/{done.get('max_rounds', 0)}")
     lines.append(f"- review verdict: {done.get('verdict') or 'none'}")

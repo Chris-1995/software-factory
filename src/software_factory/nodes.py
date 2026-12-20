@@ -425,11 +425,22 @@ def check_ci(state: RunState) -> dict:
         f"{item.get('name')}={item.get('bucket')}" for item in items
     ) or "no checks reported"
     if not items:
-        updates = {
-            "ci": "missing",
-            "ci_summary": "CI has no checks",
-            "status": "checks_missing",
-        }
+        mergeable, _ = github.pr_merge_state(state["repo"], pr_number)
+        if mergeable == "CONFLICTING":
+            updates = {
+                "ci": "conflict",
+                "ci_summary": (
+                    f"PR conflicts with {state.get('base', 'main')}: merge it into the "
+                    "branch, resolve and push"
+                ),
+                "status": "checks_conflict",
+            }
+        else:
+            updates = {
+                "ci": "missing",
+                "ci_summary": "CI has no checks",
+                "status": "checks_missing",
+            }
         _save(run_dir, {**state, **updates})
         return updates
 
@@ -502,6 +513,54 @@ def gate(state: RunState) -> dict:
     return updates
 
 
+def _sync_branch(worktree: Path, base: str, branch: str) -> tuple[str, str]:
+    """Merge origin/<base> into the branch when it is behind.
+
+    Returns ("current", ""), ("merged", head), ("conflict", text) or
+    ("failed", text). Strict branch protection rejects a merge of a branch that
+    is behind the base branch, so the factory catches up before the merge.
+    """
+    try:
+        wt.git(
+            ["fetch", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}"],
+            cwd=worktree,
+            timeout=600,
+        )
+        try:
+            wt.git(["merge-base", "--is-ancestor", f"origin/{base}", "HEAD"], cwd=worktree)
+            return "current", ""
+        except wt.WorktreeError:
+            pass
+        try:
+            wt.git(
+                [
+                    "-c",
+                    "user.name=Software Factory",
+                    "-c",
+                    "user.email=software-factory@localhost",
+                    "merge",
+                    "--no-edit",
+                    f"origin/{base}",
+                ],
+                cwd=worktree,
+                timeout=600,
+            )
+        except wt.WorktreeError:
+            try:
+                wt.git(["merge", "--abort"], cwd=worktree)
+            except wt.WorktreeError:
+                pass
+            return "conflict", (
+                f"branch conflicts with origin/{base}: merge {base} into the branch, "
+                "resolve the conflicts and push"
+            )
+        wt.git(["push", "origin", f"HEAD:refs/heads/{branch}"], cwd=worktree, timeout=600)
+        head = wt.git(["rev-parse", "HEAD"], cwd=worktree)
+        return "merged", head
+    except wt.WorktreeError as exc:
+        return "failed", str(exc)
+
+
 def decide(state: RunState) -> dict:
     cfg = _config(state)
     run_dir = Path(state["run_dir"])
@@ -553,11 +612,19 @@ def decide(state: RunState) -> dict:
             reasons.append(f"{len(must_fix)} must_fix finding(s) open")
         return stop(reasons)
 
-    if state.get("ci") in {"failed", "missing", "timeout"}:
+    if state.get("ci") in {"failed", "missing", "timeout", "conflict"}:
         return stop(state.get("ci_summary") or f"CI is {state.get('ci')}")
 
     if state.get("gate") != "passed":
+        if state.get("gate") == "parked":
+            return stop("gate is parked; inspect with `no-mistakes axi status` and answer it")
         return stop(f"gate is {state.get('gate', 'unknown')}")
+
+    sync_state, sync_detail = _sync_branch(worktree, state["base"], state["branch"])
+    if sync_state == "conflict":
+        return stop(sync_detail)
+    if sync_state == "failed":
+        return stop(f"cannot sync {state['base']}: {sync_detail}")
 
     ci_ok = True
     if bool(cfg.get("merge", "require_ci", default=True)) and pr_number:

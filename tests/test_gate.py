@@ -145,3 +145,32 @@ def test_running_gate_at_same_head_is_not_aborted(tmp_path, monkeypatch):
     result, calls, _ = _run(tmp_path, monkeypatch, script, status=status)
     assert result.status == "passed"
     assert calls[0][1:3] == ["axi", "run"]
+
+
+def test_blocked_branch_sync_is_recovered_before_retrying(tmp_path, monkeypatch):
+    def script(call, args):
+        if args[1:3] == ["axi", "sync"]:
+            return 0, "branch_sync:\n  safety: gate_ready\n"
+        if call == 1:
+            return 1, (
+                "branch_sync:\n  safety: blocked_recover_manual_reconciliation\n"
+                "error: the run finished completed but its preserved recovery evidence "
+                "cannot be used safely\n"
+            )
+        return 0, "run: completed\n"
+
+    result, calls, log = _run(tmp_path, monkeypatch, script)
+    assert result.status == "passed"
+    assert calls[0][1:3] == ["axi", "run"]
+    assert calls[1][1:5] == ["axi", "sync", "--recover", "--keep-local"]
+    assert calls[2][1:3] == ["axi", "run"]
+    assert "sync recovery" in log
+
+
+def test_parked_gate_has_its_own_status(tmp_path, monkeypatch):
+    def script(call, args):
+        return 1, "run: parked\nreason: review warnings need an answer\n"
+
+    result, calls, _ = _run(tmp_path, monkeypatch, script)
+    assert result.status == "parked"
+    assert not result.ok

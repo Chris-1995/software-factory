@@ -85,3 +85,27 @@ Batch retrospective. Format: problem, what happened, fix or proposed fix.
 | Manual merges after limits | Four of five PRs exceeded 200 lines/5 files or touched a blocked path and ended as `needs_human`; merged with `gh pr merge --squash` after explicit human approval | Split large issues before a run; override limits only with explicit approval; the factory record stays `needs_human` |
 | Parallel factory runs on the 4 GB Pi | Other sessions ran factory jobs at the same time; available memory dropped below 400 MB and the Pi slowed down | Limit concurrent factory runs per machine to one or two, check `free -m`, use `nice` and systemd units |
 | Interrupted review had no `.head` marker | `review-1.json` existed from older code but `review-1.head` was missing, so verdict reuse needed the marker | Rerun review, or write the marker only after confirming the verdict belongs to the clean HEAD |
+
+## 2026-12-20, agent-everywhere #78 #81 #83 (second batch)
+
+- A gate left with `branch_sync: blocked_recover_manual_reconciliation` is recovered with
+  `no-mistakes axi sync --recover --keep-local` in the gate worktree; after that
+  `axi run` works again. The gate node now does that recovery itself and retries once.
+- Strict branch protection rejects merging a branch that is behind `main`, even when CI
+  and the gate passed. Merge `origin/main` into the worktree, push, wait for CI, then
+  merge; `factory merge` and `decide` do this automatically.
+- When a PR is `CONFLICTING`, GitHub starts no checks and the old factory said
+  `CI has no checks`. `check_ci` now reads `mergeable` and reports the conflict.
+- Parallel phone tickets touching `PhoneE2ETest.kt`, `AeSessionsScreen.kt` and the
+  knowledge files conflict on every merge. Run overlapping tickets sequentially with
+  `bin/factory batch --detach`; after each merge the remaining PRs need another
+  `main` merge.
+- A size-only `needs_human` stop (approved, CI green, gate passed) is a policy stop;
+  `bin/factory why` names it and `bin/factory merge <thread>` merges it after review.
+  Other stops use `bin/factory continue <thread> --rounds N`.
+- Compile errors in the Android test source used to surface only in the emulator job;
+  run `gradle :app:compileDebugAndroidTestKotlin` in the debug job so they fail before
+  the emulator boots.
+- Review findings from later features (blank-title serial history calls in #78) appear
+  only after merging a newer `main` into the branch. Include blank-title and other
+  merged-feature cases in timing tests.

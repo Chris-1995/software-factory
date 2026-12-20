@@ -4,15 +4,20 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
+import time
 from pathlib import Path
 
-from .config import load
+from .config import PACKAGE_ROOT, load
 from .graph import build
 from .models import RunState
 from .slots import SlotLimiter
-from . import report as report_mod
+from . import github, report as report_mod
+from . import nodes as nodes_mod
+from . import worktree as wt
 
 ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)")
 
@@ -63,8 +68,14 @@ def _stream(app, payload, config) -> dict:
     return final
 
 
+def _apply_rounds(cfg, rounds):
+    if rounds:
+        cfg.raw.setdefault("run", {})["max_rounds"] = int(rounds)
+    return cfg
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    cfg = load()
+    cfg = _apply_rounds(load(), getattr(args, "rounds", None))
     thread = thread_from_url(args.issue)
     app = build(_checkpointer(cfg))
     config = {"configurable": {"thread_id": thread}}
@@ -73,6 +84,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if state.values and not args.restart:
         print(f"resuming {thread}")
         payload = None
+        if getattr(args, "rounds", None):
+            app.update_state(config, {"max_rounds": int(args.rounds)})
     else:
         payload = {"issue_url": args.issue}
     with SlotLimiter(
@@ -127,6 +140,208 @@ def retry_plan(values: dict) -> tuple[str, dict] | None:
     if node == "decide":
         return "gate", {**base, "status": "gated"}
     return None
+
+
+def continue_plan(values: dict) -> tuple[str, dict] | None:
+    """Pick the predecessor node and patch that continue a stopped run.
+
+    Policy stops (only the auto-merge size thresholds) use `factory merge`
+    instead. A parked gate needs an answer through no-mistakes and cannot be
+    continued blindly.
+    """
+    if values.get("status") != "needs_human":
+        return None
+    if report_mod.is_policy_stop(values):
+        return None
+    reasons = " ; ".join(report_mod.reasons_from_state(values)).lower()
+    base = {"error": "", "failed_node": "", "needs_human": None}
+    if values.get("draft") or values.get("verdict") not in (None, "", "approve"):
+        return "prepare", {**base, "status": "ready"}
+    if "merge failed" in reasons or "not mergeable" in reasons or "not up to date" in reasons:
+        return "open_pr", {**base, "status": "pr_open", "draft": False}
+    if values.get("ci") == "failed" or "ci is not green" in reasons:
+        return "checks", {**base, "status": "checks_failed", "ci": "failed"}
+    if (
+        values.get("ci") in {"missing", "timeout", "conflict"}
+        or "no checks" in reasons
+        or "conflicts with" in reasons
+    ):
+        return "open_pr", {**base, "status": "pr_open", "draft": False}
+    if values.get("gate") not in {"passed", None, ""} or "gate is" in reasons:
+        if "parked" in reasons:
+            return None
+        return "checks", {**base, "status": "checks_passed", "ci": "passed"}
+    return None
+
+
+def cmd_continue(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = args.thread
+    if thread.startswith("http"):
+        thread = thread_from_url(thread)
+    app = build(_checkpointer(cfg))
+    config = {"configurable": {"thread_id": thread}}
+    state = app.get_state(config)
+    if not state.values:
+        print(f"no run found for {thread}")
+        return 1
+    values = state.values
+    plan = continue_plan(values)
+    if plan is None:
+        if report_mod.is_policy_stop(values):
+            print("policy stop: approved, CI green, gate passed, only the size limits hold it")
+            print(f"merge it with `factory merge {thread}`")
+        elif state.next:
+            print(f"run is still active at {state.next}; use `factory resume {thread}`")
+        else:
+            print(report_mod.render(report_mod.load_report(values)))
+        return 1
+    previous, patch = plan
+    added = int(getattr(args, "rounds", 0) or 0)
+    if added > 0:
+        patch["max_rounds"] = max(
+            int(values.get("max_rounds", 3)), int(values.get("round", 0))
+        ) + added
+    print(
+        f"continuing from {previous}"
+        + (f" with {added} more rounds" if added else "")
+    )
+    with SlotLimiter(
+        cfg.state_dir, thread, limit=cfg.max_parallel, command="continue"
+    ):
+        app.update_state(config, patch, as_node=previous)
+        result = _stream(app, None, config)
+    _print_result(result)
+    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = args.thread
+    if thread.startswith("http"):
+        thread = thread_from_url(thread)
+    app = build(_checkpointer(cfg))
+    config = {"configurable": {"thread_id": thread}}
+    state = app.get_state(config)
+    if not state.values:
+        print(f"no run found for {thread}")
+        return 1
+    values = state.values
+    if values.get("status") == "merged":
+        print("already merged")
+        return 0
+    if values.get("status") != "needs_human" or not report_mod.is_policy_stop(values):
+        message = "factory merge only handles a policy stop (approved, CI green, gate passed, size limits only)"
+        print(message)
+        if values.get("status") == "needs_human":
+            print(report_mod.render(report_mod.load_report(values)))
+        return 1
+    pr_number = int(values.get("pr_number", 0))
+    if not pr_number:
+        print("run has no pull request")
+        return 1
+    worktree = Path(values.get("gate_worktree") or values.get("worktree") or ".")
+    with SlotLimiter(
+        cfg.state_dir, thread, limit=cfg.max_parallel, command="merge"
+    ):
+        sync_state, detail = nodes_mod._sync_branch(
+            worktree, values["base"], values["branch"]
+        )
+        if sync_state in {"conflict", "failed"}:
+            print(detail)
+            return 1
+        if sync_state == "merged":
+            head = wt.git(["rev-parse", "HEAD"], cwd=worktree)
+            ci_ok, items = github.wait_for_checks(
+                values["repo"],
+                pr_number,
+                int(cfg.get("merge", "ci_timeout_minutes", default=30)),
+                head=head,
+            )
+            if not ci_ok:
+                names = ", ".join(
+                    f"{item.get('name')}={item.get('bucket')}" for item in items
+                ) or "no checks reported"
+                print(f"CI is not green after merging {values['base']}: {names}")
+                return 1
+        try:
+            github.merge_pr(values["repo"], pr_number)
+        except github.GhError as exc:
+            print(f"merge failed: {exc}")
+            return 1
+        try:
+            workspace = wt.RepoWorkspace(
+                cfg.workspaces, values["repo"], github.clone_url(values["repo"])
+            )
+            workspace.remove(Path(values["worktree"]))
+            if values.get("gate_worktree"):
+                workspace.remove(Path(values["gate_worktree"]))
+        except wt.WorktreeError:
+            pass
+        patch = {
+            "status": "merged",
+            "merged": True,
+            "error": "",
+            "needs_human": None,
+            "merge_reasons": [],
+            "merge_override": True,
+        }
+        app.update_state(config, patch, as_node="decide")
+        nodes_mod._save(Path(values["run_dir"]), {**values, **patch})
+        print(f"merged {values.get('pr_url') or pr_number}")
+    return 0
+
+
+def _detach_batch(args: argparse.Namespace) -> int:
+    if shutil.which("systemd-run") is None:
+        print("systemd-run is not installed; run `factory batch` without --detach")
+        return 1
+    cfg = load()
+    log_dir = cfg.state_dir / "batches"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log = log_dir / f"{stamp}.log"
+    unit = f"factory-batch-{stamp}"
+    child = [str(PACKAGE_ROOT / "bin" / "factory"), "batch"]
+    if getattr(args, "rounds", None):
+        child += ["--rounds", str(args.rounds)]
+    child += list(args.issues)
+    command = [
+        "systemd-run",
+        "--user",
+        "--unit",
+        unit,
+        "--collect",
+        f"--property=StandardOutput=append:{log}",
+        f"--property=StandardError=append:{log}",
+        f"--property=WorkingDirectory={PACKAGE_ROOT}",
+        *child,
+    ]
+    proc = subprocess.run(command, capture_output=True, text=True)
+    if proc.returncode != 0:
+        print((proc.stderr or proc.stdout or "systemd-run failed").strip())
+        return 1
+    print(f"started {unit}")
+    print(f"log: {log}")
+    print(f"status: systemctl --user is-active {unit}; tail -f {log}")
+    return 0
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    if getattr(args, "detach", False):
+        return _detach_batch(args)
+    failures = 0
+    for url in args.issues:
+        print(f"=== {url} start {time.strftime('%H:%M:%S')}", flush=True)
+        code = cmd_run(
+            argparse.Namespace(
+                issue=url, restart=False, rounds=getattr(args, "rounds", None)
+            )
+        )
+        print(f"=== {url} exit {code} {time.strftime('%H:%M:%S')}", flush=True)
+        if code:
+            failures += 1
+    return 1 if failures else 0
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
@@ -279,7 +494,18 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="work one GitHub issue")
     run.add_argument("issue", help="GitHub issue URL")
     run.add_argument("--restart", action="store_true", help="ignore an existing checkpoint")
+    run.add_argument("--rounds", type=int, help="override run.max_rounds for this run")
     run.set_defaults(func=cmd_run)
+
+    batch = sub.add_parser("batch", help="run several issues in order")
+    batch.add_argument("issues", nargs="+", help="GitHub issue URLs")
+    batch.add_argument("--rounds", type=int, help="override run.max_rounds for each run")
+    batch.add_argument(
+        "--detach",
+        action="store_true",
+        help="start the batch in a systemd user unit so a server restart cannot kill it",
+    )
+    batch.set_defaults(func=cmd_batch)
 
     resume = sub.add_parser("resume", help="continue a run by thread id or issue URL")
     resume.add_argument("thread")
@@ -288,6 +514,19 @@ def build_parser() -> argparse.ArgumentParser:
     retry = sub.add_parser("retry", help="rerun the node where a run failed")
     retry.add_argument("thread")
     retry.set_defaults(func=cmd_retry)
+
+    cont = sub.add_parser("continue", help="give a stopped run more rounds and go on")
+    cont.add_argument("thread")
+    cont.add_argument(
+        "--rounds", type=int, default=3, help="additional rounds to allow (default 3)"
+    )
+    cont.set_defaults(func=cmd_continue)
+
+    merge = sub.add_parser(
+        "merge", help="merge a policy-stopped run after a human looked at the diff"
+    )
+    merge.add_argument("thread")
+    merge.set_defaults(func=cmd_merge)
 
     status = sub.add_parser("status", help="list runs")
     status.set_defaults(func=cmd_status)

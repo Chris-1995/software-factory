@@ -123,3 +123,30 @@ def test_cmd_why_prints_the_report(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "gate is failed" in out
     assert "What was done:" in out
+
+
+def test_policy_stop_is_classified_and_gets_a_hint():
+    values = {
+        "status": "needs_human",
+        "verdict": "approve",
+        "draft": False,
+        "ci": "passed",
+        "gate": "passed",
+        "round": 1,
+        "max_rounds": 6,
+        "error": "261 changed lines exceed 200; 8 files exceed 5",
+    }
+    assert report.is_policy_stop(values)
+    assert report.render(report.load_report(values)).find("factory merge") != -1
+
+
+def test_blocker_stop_is_not_a_policy_stop():
+    values = {
+        "status": "needs_human",
+        "verdict": "approve",
+        "draft": False,
+        "ci": "passed",
+        "gate": "passed",
+        "error": "gate is parked",
+    }
+    assert not report.is_policy_stop(values)

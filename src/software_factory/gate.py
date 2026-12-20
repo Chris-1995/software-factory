@@ -75,6 +75,18 @@ def _uninitialized(text: str) -> bool:
     return "not initialized" in lowered or "no gate" in lowered
 
 
+def _blocked_sync(text: str) -> bool:
+    lowered = text.lower()
+    return (
+        "blocked_recover_manual_reconciliation" in lowered
+        or "inspect_and_reconcile_manually" in lowered
+    )
+
+
+def _parked(text: str) -> bool:
+    return bool(re.search(r"\bparked\b", text or "", re.IGNORECASE))
+
+
 def _bounded_wait_elapsed(text: str) -> bool:
     """True when `axi run --wait` ended while the daemon run keeps going."""
     lowered = text.lower()
@@ -132,6 +144,15 @@ def run_gate(
     code, output = _call(args, worktree, remaining())
     parts.append(output)
 
+    if code != 0 and _blocked_sync(output):
+        recover_code, recover_output = _call(
+            [binary, "axi", "sync", "--recover", "--keep-local"], worktree, 120
+        )
+        parts.append(f"--- sync recovery ({recover_code}) ---\n{recover_output}")
+        if recover_code == 0:
+            code, output = _call(args, worktree, remaining())
+            parts.append(f"--- gate retry after sync recovery ({code}) ---\n{output}")
+
     if code != 0 and _uninitialized(output):
         init_code, init_output = _call(init_args, worktree, min(300, remaining()))
         parts.append(f"--- no-mistakes init ({init_code}) ---\n{init_output}")
@@ -153,4 +174,6 @@ def run_gate(
         return GateResult(status="passed", ok=True, output=log)
     if _uninitialized(output):
         return GateResult(status="uninitialized", ok=False, output=log)
+    if _parked(output):
+        return GateResult(status="parked", ok=False, output=log)
     return GateResult(status="failed", ok=False, output=log)
