@@ -271,56 +271,77 @@ def implement(state: RunState) -> dict:
     return updates
 
 
+def _existing_verdict(review_path: Path, head_path: Path, head: str):
+    """Reuse a verdict left behind by an interrupted review of the same commit.
+
+    A restart between the agent writing review-<n>.json and the node saving its
+    state otherwise re-runs the review on the same commit, and review verdicts are
+    not deterministic.
+    """
+    if not review_path.exists() or not head or not head_path.exists():
+        return None
+    try:
+        if head_path.read_text(encoding="utf-8").strip() != head:
+            return None
+        return verdict_mod.load(review_path)
+    except (OSError, verdict_mod.VerdictError):
+        return None
+
+
 def review(state: RunState) -> dict:
     cfg = _config(state)
     round_number = int(state.get("round", 0)) + 1
-    review_path = Path(state["run_dir"]) / f"review-{round_number}.json"
-    if review_path.exists():
-        review_path.unlink()
-    prompt = _render(
-        "review",
-        {
-            "repo": state["repo"],
-            "number": state["issue_number"],
-            "title": state["title"],
-            "base": state["base"],
-            "project": state.get("project", ""),
-            "round": round_number,
-            "max_rounds": state["max_rounds"],
-            "contract": _contract_text(state),
-            "review_path": str(review_path),
-            "learnings_path": str(PACKAGE_ROOT / "docs" / "learnings.md"),
-        },
-    )
-    result = opencode.run(
-        role="review",
-        prompt=prompt,
-        cwd=Path(state["worktree"]),
-        model=str(cfg.get("models", "reviewer")),
-        run_dir=Path(state["run_dir"]),
-        timeout_minutes=cfg.timeout_minutes,
-        binary=str(cfg.get("opencode", "binary", default="opencode")),
-        standalone=bool(cfg.get("opencode", "standalone", default=True)),
-        retries=int(cfg.get("opencode", "retries", default=1)),
-        retry_delay=float(cfg.get("opencode", "retry_delay_seconds", default=2.0)),
-    )
-    if not result.ok:
-        return {"status": "failed", "error": f"review failed: {result.error or result.exit_code}"}
-
-    try:
-        verdict = verdict_mod.load(review_path)
-    except verdict_mod.VerdictError as exc:
-        verdict = verdict_mod.Verdict(
-            verdict="changes_requested",
-            summary="The reviewer produced no readable verdict.",
-            findings=[
-                verdict_mod.Finding(
-                    severity="must_fix",
-                    title="review verdict missing or invalid",
-                    detail=str(exc),
-                )
-            ],
+    run_dir = Path(state["run_dir"])
+    review_path = run_dir / f"review-{round_number}.json"
+    head_path = run_dir / f"review-{round_number}.head"
+    head = _head_of(state["worktree"])
+    verdict = _existing_verdict(review_path, head_path, head)
+    if verdict is None:
+        head_path.write_text(head + "\n", encoding="utf-8")
+        prompt = _render(
+            "review",
+            {
+                "repo": state["repo"],
+                "number": state["issue_number"],
+                "title": state["title"],
+                "base": state["base"],
+                "project": state.get("project", ""),
+                "round": round_number,
+                "max_rounds": state["max_rounds"],
+                "contract": _contract_text(state),
+                "review_path": str(review_path),
+                "learnings_path": str(PACKAGE_ROOT / "docs" / "learnings.md"),
+            },
         )
+        result = opencode.run(
+            role="review",
+            prompt=prompt,
+            cwd=Path(state["worktree"]),
+            model=str(cfg.get("models", "reviewer")),
+            run_dir=run_dir,
+            timeout_minutes=cfg.timeout_minutes,
+            binary=str(cfg.get("opencode", "binary", default="opencode")),
+            standalone=bool(cfg.get("opencode", "standalone", default=True)),
+            retries=int(cfg.get("opencode", "retries", default=1)),
+            retry_delay=float(cfg.get("opencode", "retry_delay_seconds", default=2.0)),
+        )
+        if not result.ok:
+            return {"status": "failed", "error": f"review failed: {result.error or result.exit_code}"}
+
+        try:
+            verdict = verdict_mod.load(review_path)
+        except verdict_mod.VerdictError as exc:
+            verdict = verdict_mod.Verdict(
+                verdict="changes_requested",
+                summary="The reviewer produced no readable verdict.",
+                findings=[
+                    verdict_mod.Finding(
+                        severity="must_fix",
+                        title="review verdict missing or invalid",
+                        detail=str(exc),
+                    )
+                ],
+            )
     updates = {
         "round": round_number,
         "verdict": verdict.verdict,
@@ -337,7 +358,7 @@ def review(state: RunState) -> dict:
         ],
         "status": "reviewed",
     }
-    _save(Path(state["run_dir"]), {**state, **updates})
+    _save(run_dir, {**state, **updates})
     return updates
 
 

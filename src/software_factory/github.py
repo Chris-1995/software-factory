@@ -193,8 +193,29 @@ def comment(repo: str, number: int, body: str) -> None:
 
 
 def add_label(repo: str, number: int, label: str) -> None:
+    """Add a label to an issue or pull request, creating the label when it is missing.
+
+    `gh pr edit --add-label` fails on repositories with the deprecated Projects classic
+    field and when the label does not exist yet, so the REST API is used instead.
+    """
     try:
-        _run(["gh", "pr", "edit", str(number), "--repo", repo, "--add-label", label])
+        _run(
+            [
+                "gh", "api", "-X", "POST", f"repos/{repo}/labels",
+                "-f", f"name={label}", "-f", "color=fbca04", "--silent",
+            ]
+        )
+    except GhError:
+        # The label already exists.
+        pass
+    try:
+        _run(
+            [
+                "gh", "api", "-X", "POST",
+                f"repos/{repo}/issues/{number}/labels",
+                "-f", f"labels[]={label}", "--silent",
+            ]
+        )
     except GhError:
         # A missing label must not fail a run.
         pass

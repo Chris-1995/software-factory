@@ -118,3 +118,19 @@ def test_set_issue_status_skips_an_unknown_status(monkeypatch):
     monkeypatch.setattr(github, "_run", fake_run)
     assert github.set_issue_status("o/r", 7, "In progress") is False
     assert len(calls) == 1
+
+
+def test_add_label_creates_the_label_and_adds_it(monkeypatch):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(github, "_run", fake_run)
+    github.add_label("o/r", 7, "factory:needs-human")
+
+    assert calls[0][:5] == ["gh", "api", "-X", "POST", "repos/o/r/labels"]
+    assert "name=factory:needs-human" in calls[0]
+    assert calls[1][:5] == ["gh", "api", "-X", "POST", "repos/o/r/issues/7/labels"]
+    assert "labels[]=factory:needs-human" in calls[1]

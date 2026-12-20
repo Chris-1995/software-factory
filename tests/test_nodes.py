@@ -246,3 +246,48 @@ def test_decide_stops_when_ci_failed(monkeypatch, tmp_path):
     assert result["status"] == "needs_human"
     assert "CI is not green" in result["error"]
     assert comments and labels
+
+
+def _write_verdict(run_dir: Path, name: str, verdict: str, summary: str) -> None:
+    import json
+
+    (run_dir / name).write_text(
+        json.dumps({"verdict": verdict, "summary": summary, "findings": []}),
+        encoding="utf-8",
+    )
+
+
+def test_review_reuses_a_verdict_left_for_the_same_head(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _state(tmp_path, repo)
+    run_dir = Path(state["run_dir"])
+    (run_dir / "review-1.head").write_text(_git(repo, "rev-parse", "HEAD") + "\n")
+    _write_verdict(run_dir, "review-1.json", "changes_requested", "from before the restart")
+
+    def fail_run(*args, **kwargs):
+        raise AssertionError("the reviewer agent must not run again")
+
+    monkeypatch.setattr(opencode, "run", fail_run)
+    result = nodes.review(state)
+
+    assert result["status"] == "reviewed"
+    assert result["verdict"] == "changes_requested"
+    assert result["summary"] == "from before the restart"
+    assert result["round"] == 1
+
+
+def test_review_reruns_when_the_old_verdict_is_for_another_commit(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _state(tmp_path, repo)
+    run_dir = Path(state["run_dir"])
+    (run_dir / "review-1.head").write_text("0000000000000000000000000000000000000000\n")
+    _write_verdict(run_dir, "review-1.json", "approve", "stale")
+
+    def change(worktree: Path):
+        _write_verdict(run_dir, "review-1.json", "approve", "fresh")
+
+    _fake_agent(monkeypatch, change)
+    result = nodes.review(state)
+
+    assert result["summary"] == "fresh"
+    assert (run_dir / "review-1.head").read_text().strip() == _git(repo, "rev-parse", "HEAD")

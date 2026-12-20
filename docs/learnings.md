@@ -46,3 +46,24 @@ teaches something the next run would otherwise repeat.
   and the current test state. `gh pr edit` can fail on repositories with the
   deprecated Projects classic field; `gh api -X PATCH repos/<owner>/<repo>/pulls/<n>
   --input body.json` works.
+
+## 2026-12-20, agent-everywhere #77 (composer paste, emulator E2E)
+
+- Compose `assertTextContains` compares against the whole text unless `substring = true`
+  is passed. A multi-line composer test that asserted a single line failed even though
+  the field held the full text. The JUnit XML in `phone-e2e-results` prints the node's
+  `EditableText` and `TextSelectionRange`; read that before assuming the app is wrong.
+- Review verdicts are not deterministic: the same commit got `changes_requested` and
+  later `approve` on a re-run. A server restart between the agent writing
+  `review-<n>.json` and the node saving state caused exactly that. The review node now
+  reuses an existing verdict when `review-<n>.head` matches HEAD, so an interrupted
+  review is not repeated.
+- `gh pr edit --add-label` silently failed on agent-everywhere (the label did not exist
+  and `gh pr edit` fails there). `github.add_label` now creates the label and adds it
+  through the issues labels API; check the label after a `needs_human` stop.
+- When `main` moved while a factory PR waited (here PR #85 touched the same files), merge
+  `origin/main` into the factory worktree, keep both sides' tests and knowledge counts,
+  push, wait for green CI, then merge with `gh pr merge --squash --delete-branch`.
+- The CI failure after the last round was a three-line test fix. The factory stops at
+  `needs_human` after `max_rounds`; continuing in the same worktree is cheaper than
+  another run.
