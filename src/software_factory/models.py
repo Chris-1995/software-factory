@@ -69,3 +69,4 @@ class RunState(TypedDict, total=False):
     ci_summary: str
     merge_reasons: list[str]
     merged: bool
+    needs_human: dict

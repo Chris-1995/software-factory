@@ -5,7 +5,15 @@ import json
 from pathlib import Path
 
 from . import gate as gate_mod
-from . import github, issue as issue_mod, merge, opencode, verdict as verdict_mod, worktree as wt
+from . import (
+    github,
+    issue as issue_mod,
+    merge,
+    opencode,
+    report as report_mod,
+    verdict as verdict_mod,
+    worktree as wt,
+)
 from .config import PACKAGE_ROOT, load
 from .models import RunState
 
@@ -499,30 +507,51 @@ def decide(state: RunState) -> dict:
     run_dir = Path(state["run_dir"])
     pr_number = int(state.get("pr_number", 0))
 
-    def stop(reason: str) -> dict:
+    worktree = Path(state.get("gate_worktree") or state.get("worktree") or ".")
+
+    def stats_best_effort():
+        try:
+            return merge.diff_stats(worktree, f"origin/{state['base']}")
+        except Exception:  # noqa: BLE001 - the report must not hide the real reason
+            return None
+
+    def stop(reasons) -> dict:
+        if isinstance(reasons, str):
+            reasons = [reasons]
+        reasons = [str(reason) for reason in reasons]
+        report = report_mod.build(state, reasons, stats_best_effort())
         if pr_number:
             try:
-                github.comment(state["repo"], pr_number, f"Factory stopped: {reason}")
+                github.comment(state["repo"], pr_number, report_mod.render(report))
                 github.add_label(state["repo"], pr_number, "factory:needs-human")
             except github.GhError:
                 pass
-        updates = {"status": "needs_human", "error": reason, "merged": False}
+        updates = {
+            "status": "needs_human",
+            "error": "; ".join(reasons),
+            "merged": False,
+            "needs_human": report,
+        }
         _save(run_dir, {**state, **updates})
         return updates
 
     if state.get("draft"):
-        findings = state.get("findings", [])
-        text = "Draft after the round limit.\n\n" + "\n".join(
-            f"- {item.get('title')}" for item in findings
-        )
-        if pr_number:
-            try:
-                github.comment(state["repo"], pr_number, text)
-            except github.GhError:
-                pass
-        updates = {"status": "needs_human", "merged": False}
-        _save(run_dir, {**state, **updates})
-        return updates
+        reasons = []
+        if int(state.get("round", 0)) >= int(state.get("max_rounds", 3)):
+            reasons.append(
+                f"round limit reached after {state.get('round')} rounds"
+            )
+        if state.get("verdict") and state.get("verdict") != "approve":
+            reasons.append(f"review verdict is {state.get('verdict')}")
+        reasons.append("the pull request is a draft")
+        must_fix = [
+            item
+            for item in state.get("findings", [])
+            if (item.get("severity") or "") == "must_fix"
+        ]
+        if must_fix:
+            reasons.append(f"{len(must_fix)} must_fix finding(s) open")
+        return stop(reasons)
 
     if state.get("ci") in {"failed", "missing", "timeout"}:
         return stop(state.get("ci_summary") or f"CI is {state.get('ci')}")
@@ -556,7 +585,7 @@ def decide(state: RunState) -> dict:
         ci_ok=ci_ok,
     )
     if not decision.allowed:
-        return stop("; ".join(decision.reasons))
+        return stop(decision.reasons)
 
     try:
         github.merge_pr(state["repo"], pr_number)

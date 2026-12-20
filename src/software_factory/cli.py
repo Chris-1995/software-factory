@@ -11,6 +11,7 @@ from pathlib import Path
 from .config import load
 from .graph import build
 from .models import RunState
+from . import report as report_mod
 
 ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)")
 
@@ -183,7 +184,7 @@ def cmd_status(_: argparse.Namespace) -> int:
                 data.get("status", "?"),
                 data.get("round", 0),
                 data.get("pr_url", ""),
-                data.get("error", ""),
+                "; ".join(report_mod.reasons_from_state(data)),
             )
         )
     if not rows:
@@ -197,6 +198,25 @@ def cmd_status(_: argparse.Namespace) -> int:
         if error:
             line += f"  ({error})"
         print(line)
+    return 0
+
+
+def cmd_why(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = args.thread
+    if thread.startswith("http"):
+        thread = thread_from_url(thread)
+    path = cfg.state_dir / "runs" / thread / "run.json"
+    if not path.exists():
+        print(f"no run found for {thread}")
+        return 1
+    values = json.loads(path.read_text(encoding="utf-8"))
+    status = values.get("status", "?")
+    if status != "needs_human":
+        print(f"{thread}: {status}")
+        return 0 if status in {"merged", "pr_open"} else 1
+    report = report_mod.load_report(values)
+    print(report_mod.render(report))
     return 0
 
 
@@ -260,6 +280,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="list runs")
     status.set_defaults(func=cmd_status)
+
+    why = sub.add_parser("why", help="show why a run stopped for a human")
+    why.add_argument("thread")
+    why.set_defaults(func=cmd_why)
 
     kb = sub.add_parser("kb", help="inspect a project knowledge base")
     kb_sub = kb.add_subparsers(dest="kb_command", required=True)
