@@ -31,10 +31,18 @@ teaches something the next run would otherwise repeat.
   iterations after the factory stops.
 - A server restart can kill the running factory process. The LangGraph checkpoint
   in `~/.local/state/software-factory/checkpoints.sqlite` keeps finished nodes, so
-  `bin/factory resume <thread>` continues. If a node failed on a transient opencode
-  tool error (`tool Unknown failed`), the graph has `next: ()`. Reset the state to
-  the node before it (`app.update_state(config, {"status": "implemented", "error":
-  None}, as_node="implement")`) and resume to retry the review step.
+  `bin/factory resume <thread>` continues. If a node failed, the factory records
+  `failed_node` and `bin/factory retry <thread>` puts the graph back on that node and
+  runs it again. Without `failed_node` (older checkpoints) the error prefix maps to
+  the node.
+- opencode tool failures (`Failed to execute statement`, `tool Unknown failed`) are
+  repeated automatically (`opencode.retries`, default 1). The review and implement
+  prompts name `docs/learnings.md`; keep their `{{learnings_path}}` variable working
+  when editing the prompts.
 - The auto-merge threshold is 200 changed lines and 5 files. A change above it
   (like #68 with about 300 lines and 10 files) ends as `needs_human` even with green
   CI; the merge is the human's.
+- After manual commits on a factory PR, update the PR body so it names every commit
+  and the current test state. `gh pr edit` can fail on repositories with the
+  deprecated Projects classic field; `gh api -X PATCH repos/<owner>/<repo>/pulls/<n>
+  --input body.json` works.

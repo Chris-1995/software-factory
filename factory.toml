@@ -22,6 +22,10 @@ local_build = true
 [opencode]
 binary = "opencode"
 standalone = true
+# Retries after a transient tool failure ("Failed to execute statement",
+# "tool Unknown failed"). A server restart during a run still needs `factory retry`.
+retries = 1
+retry_delay_seconds = 2
 
 [gate]
 binary = "no-mistakes"

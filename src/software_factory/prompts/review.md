@@ -18,12 +18,14 @@ Round {{round}} of {{max_rounds}}
 3. Query the project knowledge base for decisions and conventions that are not visible
    in the code. Use the MCP tool `kb_search` with project `{{project}}` and a few
    focused queries. Read a hit with `kb_read` when it matters.
-4. Check three things: does the change meet the acceptance criteria, does it follow the
+4. Read the factory learnings at `{{learnings_path}}` when the file exists. They record
+   pitfalls from earlier runs on other repositories; apply what fits this one.
+5. Check three things: does the change meet the acceptance criteria, does it follow the
    repository's documented standards, and does it leave the touched modules in a shape
    worth keeping. Architecture findings outside the touched modules are notes, not
    blockers.
-5. Do not modify code. You may read anything in the repository.
-6. Write your verdict to `{{review_path}}` as JSON:
+6. Do not modify code. You may read anything in the repository.
+7. Write your verdict to `{{review_path}}` as JSON:
 
 ```json
 {

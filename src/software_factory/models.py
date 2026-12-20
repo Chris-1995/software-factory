@@ -61,6 +61,8 @@ class RunState(TypedDict, total=False):
     draft: bool
     status: str
     error: str
+    last_node: str
+    failed_node: str
     gate: str
     gate_worktree: str
     ci: str

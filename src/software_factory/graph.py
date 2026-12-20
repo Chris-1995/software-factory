@@ -49,16 +49,38 @@ def after_checks(state: RunState) -> str:
     return "decide"
 
 
+def _tracked(name: str, fn):
+    """Remember the node that just ran so `factory retry` can rerun a failed one."""
+
+    def node(state):
+        updates = fn(state)
+        if not isinstance(updates, dict):
+            return updates
+        updates = dict(updates)
+        if updates.get("status") == "failed":
+            updates.setdefault("failed_node", name)
+        else:
+            updates["last_node"] = name
+            updates["failed_node"] = ""
+        return updates
+
+    return node
+
+
 def build(checkpointer=None):
     graph = StateGraph(RunState)
-    graph.add_node("load_issue", nodes.load_issue)
-    graph.add_node("prepare", nodes.prepare)
-    graph.add_node("implement", nodes.implement)
-    graph.add_node("review", nodes.review)
-    graph.add_node("open_pr", nodes.open_pr)
-    graph.add_node("checks", nodes.check_ci)
-    graph.add_node("gate", nodes.gate)
-    graph.add_node("decide", nodes.decide)
+    names = {
+        "load_issue": nodes.load_issue,
+        "prepare": nodes.prepare,
+        "implement": nodes.implement,
+        "review": nodes.review,
+        "open_pr": nodes.open_pr,
+        "checks": nodes.check_ci,
+        "gate": nodes.gate,
+        "decide": nodes.decide,
+    }
+    for name, fn in names.items():
+        graph.add_node(name, _tracked(name, fn))
 
     graph.add_edge(START, "load_issue")
     graph.add_conditional_edges(

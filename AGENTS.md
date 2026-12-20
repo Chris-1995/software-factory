@@ -6,6 +6,13 @@ English for everything that is committed or pushed: code, identifiers, comments,
 messages, PR titles and bodies, documentation, prompts the factory sends to agents.
 Conversations with the user stay German.
 
+## Learnings
+
+Real runs leave notes in `docs/learnings.md`: pitfalls, CI behaviours and fixes that the
+next run should not rediscover. Read it before changing the factory and add to it when a
+run teaches something durable. The implementer and reviewer prompts point agents at the
+same file.
+
 ## Before changing code
 
 Read `GLOSSARY.md` for the project's terms and `docs/adr/` for decisions that are already

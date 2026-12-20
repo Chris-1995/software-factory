@@ -20,6 +20,19 @@ class AgentResult:
     seconds: float
 
 
+# opencode occasionally exits nonzero after a tool call broke while the server restarted
+# or the sandbox hiccuped. Those runs leave no useful work and are safe to repeat once.
+TRANSIENT_ERRORS = (
+    "Failed to execute statement",
+    "tool Unknown failed",
+)
+
+
+def is_transient(result: AgentResult) -> bool:
+    text = f"{result.output}\n{result.error}"
+    return not result.ok and any(marker in text for marker in TRANSIENT_ERRORS)
+
+
 def available(binary: str = "opencode") -> bool:
     return shutil.which(binary) is not None
 
@@ -33,8 +46,30 @@ def run(
     timeout_minutes: int,
     binary: str = "opencode",
     standalone: bool = True,
+    retries: int = 1,
+    retry_delay: float = 2.0,
 ) -> AgentResult:
     """Write the prompt to disk and let opencode work on it inside `cwd`."""
+    result = _run_once(role, prompt, cwd, model, run_dir, timeout_minutes, binary, standalone)
+    attempts = 0
+    while is_transient(result) and attempts < retries:
+        attempts += 1
+        if retry_delay:
+            time.sleep(retry_delay)
+        result = _run_once(role, prompt, cwd, model, run_dir, timeout_minutes, binary, standalone)
+    return result
+
+
+def _run_once(
+    role: str,
+    prompt: str,
+    cwd: Path,
+    model: str,
+    run_dir: Path,
+    timeout_minutes: int,
+    binary: str,
+    standalone: bool,
+) -> AgentResult:
     prompt_dir = run_dir / "prompts"
     prompt_dir.mkdir(parents=True, exist_ok=True)
     prompt_path = prompt_dir / f"{role}-{int(time.time())}.md"

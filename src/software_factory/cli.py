@@ -77,15 +77,95 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 
 
+def failed_node_from_error(error: str) -> str:
+    error = error or ""
+    prefixes = (
+        ("cannot read issue", "load_issue"),
+        ("issue is ", "load_issue"),
+        ("cannot prepare workspace", "prepare"),
+        ("implementation failed", "implement"),
+        ("cannot commit", "implement"),
+        ("the agent changed nothing", "implement"),
+        ("review failed", "review"),
+        ("cannot open pull request", "open_pr"),
+        ("no pull request to check", "checks"),
+        ("cannot prepare gate checkout", "gate"),
+        ("merge failed", "decide"),
+    )
+    for prefix, node in prefixes:
+        if error.startswith(prefix):
+            return node
+    return ""
+
+
+def retry_plan(values: dict) -> tuple[str, dict] | None:
+    """Return (predecessor node, state patch) that makes the failed node run again."""
+    node = values.get("failed_node") or failed_node_from_error(values.get("error", ""))
+    base = {"error": "", "failed_node": ""}
+    if node == "prepare":
+        return "load_issue", {**base, "status": "issue_loaded"}
+    if node == "implement":
+        return "prepare", {**base, "status": "ready"}
+    if node == "review":
+        return "implement", {**base, "status": "implemented"}
+    if node == "open_pr":
+        approved = values.get("verdict") == "approve"
+        at_limit = int(values.get("round", 0)) >= int(values.get("max_rounds", 3))
+        if approved or at_limit:
+            return "review", {**base, "status": "reviewed"}
+        return None
+    if node == "checks":
+        return "open_pr", {**base, "status": "pr_open", "draft": False}
+    if node == "gate":
+        return "checks", {**base, "status": "checks_passed", "ci": "passed"}
+    if node == "decide":
+        return "gate", {**base, "status": "gated"}
+    return None
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
     cfg = load()
     thread = args.thread
     if thread.startswith("http"):
         thread = thread_from_url(thread)
     app = build(_checkpointer(cfg))
-    result = _stream(app, None, {"configurable": {"thread_id": thread}})
+    config = {"configurable": {"thread_id": thread}}
+    state = app.get_state(config)
+    if not state.next:
+        _print_result(state.values)
+        if state.values.get("status") == "failed":
+            print(f"run stopped at a failed node; try `factory retry {thread}`")
+        return 0
+    result = _stream(app, None, config)
     _print_result(result)
     return 0
+
+
+def cmd_retry(args: argparse.Namespace) -> int:
+    cfg = load()
+    thread = args.thread
+    if thread.startswith("http"):
+        thread = thread_from_url(thread)
+    app = build(_checkpointer(cfg))
+    config = {"configurable": {"thread_id": thread}}
+    state = app.get_state(config)
+    if not state.values:
+        print(f"no run found for {thread}")
+        return 1
+    if state.values.get("status") != "failed":
+        _print_result(state.values)
+        print(f"only a failed run can be retried; use `factory resume {thread}`")
+        return 1
+    plan = retry_plan(state.values)
+    if plan is None:
+        print(f"cannot retry failed node {state.values.get('failed_node') or state.values.get('error', '')!r}")
+        return 1
+    previous, patch = plan
+    app.update_state(config, patch, as_node=previous)
+    print(f"retrying failed node from {previous}")
+    result = _stream(app, None, config)
+    _print_result(result)
+    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 
 
 def cmd_status(_: argparse.Namespace) -> int:
@@ -173,6 +253,10 @@ def build_parser() -> argparse.ArgumentParser:
     resume = sub.add_parser("resume", help="continue a run by thread id or issue URL")
     resume.add_argument("thread")
     resume.set_defaults(func=cmd_resume)
+
+    retry = sub.add_parser("retry", help="rerun the node where a run failed")
+    retry.add_argument("thread")
+    retry.set_defaults(func=cmd_retry)
 
     status = sub.add_parser("status", help="list runs")
     status.set_defaults(func=cmd_status)

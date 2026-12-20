@@ -234,6 +234,7 @@ def implement(state: RunState) -> dict:
             "body": state["body"],
             "findings": _findings_text(state.get("findings", [])),
             "build": _build_note(cfg),
+            "learnings_path": str(PACKAGE_ROOT / "docs" / "learnings.md"),
         },
     )
     result = opencode.run(
@@ -245,6 +246,8 @@ def implement(state: RunState) -> dict:
         timeout_minutes=cfg.timeout_minutes,
         binary=str(cfg.get("opencode", "binary", default="opencode")),
         standalone=bool(cfg.get("opencode", "standalone", default=True)),
+        retries=int(cfg.get("opencode", "retries", default=1)),
+        retry_delay=float(cfg.get("opencode", "retry_delay_seconds", default=2.0)),
     )
     if not result.ok:
         return {"status": "failed", "error": f"implementation failed: {result.error or result.exit_code}"}
@@ -286,6 +289,7 @@ def review(state: RunState) -> dict:
             "max_rounds": state["max_rounds"],
             "contract": _contract_text(state),
             "review_path": str(review_path),
+            "learnings_path": str(PACKAGE_ROOT / "docs" / "learnings.md"),
         },
     )
     result = opencode.run(
@@ -297,6 +301,8 @@ def review(state: RunState) -> dict:
         timeout_minutes=cfg.timeout_minutes,
         binary=str(cfg.get("opencode", "binary", default="opencode")),
         standalone=bool(cfg.get("opencode", "standalone", default=True)),
+        retries=int(cfg.get("opencode", "retries", default=1)),
+        retry_delay=float(cfg.get("opencode", "retry_delay_seconds", default=2.0)),
     )
     if not result.ok:
         return {"status": "failed", "error": f"review failed: {result.error or result.exit_code}"}

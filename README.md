@@ -32,6 +32,7 @@ gh auth login
 bin/factory run https://github.com/owner/repo/issues/42
 bin/factory status
 bin/factory resume owner__repo-42
+bin/factory retry owner__repo-42
 bin/factory kb projects
 bin/factory kb search my-project "how are migrations run"
 ```

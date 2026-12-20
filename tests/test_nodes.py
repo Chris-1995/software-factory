@@ -225,6 +225,13 @@ def test_pr_body_uses_implement_summary_and_lists_findings(tmp_path):
     assert "- knowledge still lists the old client" in body
 
 
+def test_prompt_references_learnings_file():
+    for name in ("implement", "review"):
+        text = nodes._render(name, {"learnings_path": "/tmp/learnings.md"})
+        assert "/tmp/learnings.md" in text
+        assert "{{learnings_path}}" not in text
+
+
 def test_decide_stops_when_ci_failed(monkeypatch, tmp_path):
     repo = _repo(tmp_path)
     state = _state(tmp_path, repo)
