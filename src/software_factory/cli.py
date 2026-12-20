@@ -11,6 +11,7 @@ from pathlib import Path
 from .config import load
 from .graph import build
 from .models import RunState
+from .slots import SlotLimiter
 from . import report as report_mod
 
 ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)")
@@ -71,9 +72,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     state = app.get_state(config)
     if state.values and not args.restart:
         print(f"resuming {thread}")
-        result = _stream(app, None, config)
+        payload = None
     else:
-        result = _stream(app, {"issue_url": args.issue}, config)
+        payload = {"issue_url": args.issue}
+    with SlotLimiter(
+        cfg.state_dir, thread, limit=cfg.max_parallel, command="run"
+    ):
+        result = _stream(app, payload, config)
     _print_result(result)
     return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 
@@ -137,7 +142,10 @@ def cmd_resume(args: argparse.Namespace) -> int:
         if state.values.get("status") == "failed":
             print(f"run stopped at a failed node; try `factory retry {thread}`")
         return 0
-    result = _stream(app, None, config)
+    with SlotLimiter(
+        cfg.state_dir, thread, limit=cfg.max_parallel, command="resume"
+    ):
+        result = _stream(app, None, config)
     _print_result(result)
     return 0
 
@@ -162,9 +170,12 @@ def cmd_retry(args: argparse.Namespace) -> int:
         print(f"cannot retry failed node {state.values.get('failed_node') or state.values.get('error', '')!r}")
         return 1
     previous, patch = plan
-    app.update_state(config, patch, as_node=previous)
     print(f"retrying failed node from {previous}")
-    result = _stream(app, None, config)
+    with SlotLimiter(
+        cfg.state_dir, thread, limit=cfg.max_parallel, command="retry"
+    ):
+        app.update_state(config, patch, as_node=previous)
+        result = _stream(app, None, config)
     _print_result(result)
     return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 

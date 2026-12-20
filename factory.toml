@@ -14,6 +14,9 @@ gate = "opencode-go/deepseek-v4.1-flash"
 [run]
 max_rounds = 3
 timeout_minutes = 90
+# At most this many factory runs start or resume agents at once on this machine.
+# Further runs wait and print which runs hold the slots until one finishes.
+max_parallel = 2
 # True when this machine can build and test the target repo. When false, GitHub CI
 # owns the build: failing checks become implementation rounds and the gate skips its
 # local test step. A target repo can override this in .factory/config.toml.

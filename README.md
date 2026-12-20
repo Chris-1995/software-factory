@@ -87,6 +87,10 @@ checkouts.
 
 - The Pi orchestrates; builds and full tests run in the target repository's GitHub
   pipeline. Local checks are fast checks only.
+- At most `run.max_parallel` factory runs (default 2) start or resume agents at once on
+  one machine. Additional `run`, `resume` and `retry` calls wait, print which runs hold
+  the slots and start automatically when one frees; the lock is a `flock` under
+  `<state>/slots`, so a killed process releases its slot without cleanup.
 - `run.local_build` (default `true`) says whether this machine can build the target
   repo. Set it to `false` in a project override or the target repo's
   `.factory/config.toml` when the toolchain is missing (Android on the Pi, for example).

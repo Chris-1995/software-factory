@@ -62,6 +62,10 @@ class Config:
     def local_build(self) -> bool:
         return bool(self.get("run", "local_build", default=True))
 
+    @property
+    def max_parallel(self) -> int:
+        return int(self.get("run", "max_parallel", default=2))
+
 
 def load(
     path: Path | str | None = None,
