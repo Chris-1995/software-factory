@@ -122,3 +122,12 @@ Batch retrospective. Format: problem, what happened, fix or proposed fix.
   also predate the merge commit by minutes; check the artifact's run/commit before
   treating a fix as missing. Comparing dex strings (`Bridge connected`, `statusIndicators`)
   between two AABs shows which build contains the change.
+
+## 2026-12-20, agent-everywhere batch #105 #106 #107
+
+| Problem | What happened | Lesson / fix |
+|---|---|---|
+| Parallel chat tickets conflicted on merge | #105, #106 and #107 all touched `ChatState.kt`, `PhoneE2ETest.kt` and `bridge.py`; each branch passed its own CI before the next merge moved `main` | Resolve by keeping all feature semantics: #105 visible window and blank filtering, #106 partial preview, #107 persistent cache and hash endpoints. Expect an extra CI cycle after every merge |
+| Reopened long cached chat failed in E2E | A forward `LazyColumn` scrolled to the last item before the IME animation shrank the viewport; the newest message ended below the visible list and was never composed | Use `reverseLayout = true` with reversed items so the newest message stays at the bottom across viewport and keyboard changes; `scrollToItem(0)` when messages grow |
+| Factory stopped with `checks_missing` right after opening a PR | GitHub had not registered checks yet when `check_ci` looked once; PR #102 needed a manual wait and merge | Treat an empty check list right after PR creation as pending once (short wait/retry) before declaring `checks_missing` |
+| Review approved a branch that then conflicted with `main` | #107 was based on pre-#105 main; GitHub reported conflicts and ran no CI; the factory stopped at `needs_human` with `PR conflicts with main` | Merge `origin/main` into the worktree, resolve semantics/tests/knowledge, push, wait for green CI, then merge |
