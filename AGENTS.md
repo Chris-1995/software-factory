@@ -11,7 +11,8 @@ Conversations with the user stay German.
 Real runs leave notes in `docs/learnings.md`: pitfalls, CI behaviours and fixes that the
 next run should not rediscover. Read it before changing the factory and add to it when a
 run teaches something durable. The implementer and reviewer prompts point agents at the
-same file.
+same file. When a batch of runs is finished, add a short batch retrospective there as a
+`Problem | What happened | Lesson / fix` table before reporting the result.
 
 ## Before changing code
 

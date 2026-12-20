@@ -67,3 +67,21 @@ teaches something the next run would otherwise repeat.
 - The CI failure after the last round was a three-line test fix. The factory stops at
   `needs_human` after `max_rounds`; continuing in the same worktree is cheaper than
   another run.
+
+## 2026-12-20, agent-everywhere batch #73 #75 #76 #79 #80 (multi-issue run)
+
+Batch retrospective. Format: problem, what happened, fix or proposed fix.
+
+| Problem | What happened | Lesson / fix |
+|---|---|---|
+| Factory CLI looked stuck during implement | The CLI prints a node only after it finishes, so `[implement]` stayed invisible for 10+ minutes while the agent was editing the worktree | Check the worktree and the `opencode run` process; run the factory in a `systemd-run --user` unit and add node-start logging to the CLI |
+| Server restart killed the runner | The shell and factory died mid-node; systemd units and the LangGraph checkpoints survived | Start long runs with `systemd-run --user --unit=sf-...`; use `factory resume` from the checkpoint |
+| Wrong `update_state` routing for extra rounds | `as_node="implement"` skipped implement and ran review again; three more rounds needed `max_rounds` changed in the checkpoint | To rerun implement, route from `review` with `verdict="changes_requested"`; add a `factory continue` command instead of editing sqlite |
+| Stopping a run during the gate left stale no-mistakes state | The cancelled gate run blocked the next gate; `sync --recover`, `--keep-local` and `--adopt-published` were tried, then a fresh run completed | Do not stop a factory run while it is in the gate; let the gate finish or clean its worktree deliberately |
+| Conflict made CI report "no checks" | PR #90 was CONFLICTING, GitHub Actions did not start, and the factory stopped as `checks_missing` | Check mergeability before treating missing checks as a CI failure; merge `origin/main`, resolve conflicts, push |
+| Semantic merge conflicts without text conflicts | #73 vs #80 (sync turn lock vs async turn polling) and #73 vs #92/#95 (previews in `GET /sessions` vs progressive client history) merged cleanly but conflicted in behavior; tests and E2E caught it | After every `main` merge, read both sides' behavior, run the repo's tests, keep the newer architecture and remove superseded code, tests and docs |
+| Emulator E2E races and duplicate helper | `waitForText("Send failed")` passed before the coroutine restored the draft; the merge left `waitForWindowFocus` twice in `PhoneE2ETest.kt` | Test helpers must wait for the specific node state (`waitForInputText`); scan merged Kotlin test files for duplicate helper names before pushing |
+| Gate parked on review warnings | `auto_fix.review: 0` parked the gate with two warnings; responding with `axi respond --action fix --findings review-1,review-2 --yes` fixed them | Expect the gate can park; inspect with `axi status --run <id>`; the factory should surface parked gates |
+| Manual merges after limits | Four of five PRs exceeded 200 lines/5 files or touched a blocked path and ended as `needs_human`; merged with `gh pr merge --squash` after explicit human approval | Split large issues before a run; override limits only with explicit approval; the factory record stays `needs_human` |
+| Parallel factory runs on the 4 GB Pi | Other sessions ran factory jobs at the same time; available memory dropped below 400 MB and the Pi slowed down | Limit concurrent factory runs per machine to one or two, check `free -m`, use `nice` and systemd units |
+| Interrupted review had no `.head` marker | `review-1.json` existed from older code but `review-1.head` was missing, so verdict reuse needed the marker | Rerun review, or write the marker only after confirming the verdict belongs to the clean HEAD |
