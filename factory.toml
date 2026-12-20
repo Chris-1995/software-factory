@@ -12,7 +12,8 @@ reviewer = "opencode-go/deepseek-v4.1-flash"
 gate = "opencode-go/deepseek-v4.1-flash"
 
 [run]
-max_rounds = 3
+# Six rounds approved for the 2026-12-20 agent-everywhere batch.
+max_rounds = 6
 timeout_minutes = 90
 # At most this many factory runs start or resume agents at once on this machine.
 # Further runs wait and print which runs hold the slots until one finishes.
