@@ -82,3 +82,13 @@ prefix_passage = "passage: "
 # Per-project overrides. The Pi cannot build Android; CI owns that build.
 [projects."Chris-1995/agent-everywhere".run]
 local_build = false
+
+# After a merge, fast-forward this checkout and restart the running bridge when
+# bridge.py changed, then verify systemd and the health endpoint.
+[projects."Chris-1995/agent-everywhere".post_merge]
+checkout = "/home/pi/code/agent-everywhere"
+service = "agent-everywhere.service"
+watch_paths = ["bridge.py"]
+health_host = "127.0.0.1"
+health_port = 8787
+health_path = "/health"

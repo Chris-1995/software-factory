@@ -33,3 +33,12 @@ def test_repo_config_can_disable_local_build(tmp_path):
 def test_agent_everywhere_is_marked_as_not_buildable_locally():
     cfg = config.load(project="Chris-1995/agent-everywhere")
     assert cfg.local_build is False
+
+
+def test_agent_everywhere_post_merge_config_is_loaded():
+    cfg = config.load(project="Chris-1995/agent-everywhere")
+    section = cfg.get("projects", "Chris-1995/agent-everywhere", "post_merge")
+    assert section["checkout"] == "/home/pi/code/agent-everywhere"
+    assert section["service"] == "agent-everywhere.service"
+    assert section["watch_paths"] == ["bridge.py"]
+    assert section["health_path"] == "/health"

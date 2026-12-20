@@ -70,3 +70,6 @@ class RunState(TypedDict, total=False):
     merge_reasons: list[str]
     merged: bool
     needs_human: dict
+    post_merge: str
+    post_merge_commit: str
+    post_merge_error: str

@@ -248,6 +248,89 @@ def test_decide_stops_when_ci_failed(monkeypatch, tmp_path):
     assert comments and labels
 
 
+class _FakeWorkspace:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def remove(self, path):
+        pass
+
+
+def _ready_to_merge_state(tmp_path, repo):
+    state = _state(tmp_path, repo)
+    state.update(
+        pr_number=7,
+        ci="passed",
+        verdict="approve",
+        gate="passed",
+        draft=False,
+    )
+    return state
+
+
+def test_decide_merges_and_runs_post_merge(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _ready_to_merge_state(tmp_path, repo)
+    merged = []
+    deployed = []
+
+    monkeypatch.setattr(nodes.github, "wait_for_checks", lambda *a, **k: (True, []))
+    monkeypatch.setattr(
+        nodes.github, "merge_pr", lambda repo_name, number: merged.append((repo_name, number))
+    )
+    monkeypatch.setattr(nodes, "_sync_branch", lambda *a: ("current", ""))
+    monkeypatch.setattr(
+        nodes.merge,
+        "diff_stats",
+        lambda *a: nodes.merge.DiffStats(files=["a.txt"], added=1, deleted=0),
+    )
+    monkeypatch.setattr(nodes.wt, "RepoWorkspace", _FakeWorkspace)
+    monkeypatch.setattr(
+        nodes.post_merge,
+        "run",
+        lambda cfg, repo_name, base: (
+            deployed.append((repo_name, base)),
+            {"status": "unchanged", "commit": "abc123", "restarted": False},
+        )[1],
+    )
+
+    result = nodes.decide(state)
+
+    assert result["status"] == "merged"
+    assert merged == [("owner/repo", 7)]
+    assert deployed == [("owner/repo", "main")]
+    assert result["post_merge"] == "unchanged"
+    assert result["post_merge_commit"] == "abc123"
+    assert result["post_merge_error"] == ""
+
+
+def test_decide_records_post_merge_failure(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _ready_to_merge_state(tmp_path, repo)
+
+    monkeypatch.setattr(nodes.github, "wait_for_checks", lambda *a, **k: (True, []))
+    monkeypatch.setattr(nodes.github, "merge_pr", lambda *a: None)
+    monkeypatch.setattr(nodes, "_sync_branch", lambda *a: ("current", ""))
+    monkeypatch.setattr(
+        nodes.merge,
+        "diff_stats",
+        lambda *a: nodes.merge.DiffStats(files=["a.txt"], added=1, deleted=0),
+    )
+    monkeypatch.setattr(nodes.wt, "RepoWorkspace", _FakeWorkspace)
+    monkeypatch.setattr(
+        nodes.post_merge,
+        "run",
+        lambda *a: {"status": "failed", "restarted": False, "error": "restart failed"},
+    )
+
+    result = nodes.decide(state)
+
+    assert result["status"] == "merged"
+    assert result["post_merge"] == "failed"
+    assert result["post_merge_error"] == "restart failed"
+    assert "post-merge failed" in result["error"]
+
+
 def _write_verdict(run_dir: Path, name: str, verdict: str, summary: str) -> None:
     import json
 

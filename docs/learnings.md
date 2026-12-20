@@ -109,3 +109,16 @@ Batch retrospective. Format: problem, what happened, fix or proposed fix.
 - Review findings from later features (blank-title serial history calls in #78) appear
   only after merging a newer `main` into the branch. Include blank-title and other
   merged-feature cases in timing tests.
+
+## 2026-12-20, post-merge bridge deploy
+
+- Merging a fix does not change the running bridge process, and a deployment checkout can
+  stay behind GitHub `main`. Factory merges now run the configured `post_merge` step:
+  fast-forward the checkout, restart the service when watched paths changed, and check
+  systemd plus the health endpoint. After a merge, verify `git rev-parse HEAD` in the
+  deployment checkout and the service's `ActiveEnterTimestamp`.
+- The release AAB artifact is uploaded as soon as the debug job's compile and unit tests
+  pass, even while the emulator E2E job is still running or later fails. A download can
+  also predate the merge commit by minutes; check the artifact's run/commit before
+  treating a fix as missing. Comparing dex strings (`Bridge connected`, `statusIndicators`)
+  between two AABs shows which build contains the change.

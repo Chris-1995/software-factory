@@ -15,7 +15,7 @@ from .config import PACKAGE_ROOT, load
 from .graph import build
 from .models import RunState
 from .slots import SlotLimiter
-from . import github, report as report_mod
+from . import github, post_merge, report as report_mod
 from . import nodes as nodes_mod
 from . import worktree as wt
 
@@ -44,6 +44,17 @@ def _print_result(values: dict) -> None:
         print(f"pull request: {values['pr_url']}")
     if values.get("error"):
         print(f"note: {values['error']}")
+    if values.get("post_merge") and values.get("post_merge") != "skipped":
+        line = f"post-merge: {values.get('post_merge')}"
+        if values.get("post_merge_commit"):
+            line += f" {values['post_merge_commit']}"
+        print(line)
+
+
+def _result_code(result: dict) -> int:
+    if result.get("post_merge_error"):
+        return 1
+    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
 
 
 def _stream(app, payload, config) -> dict:
@@ -93,7 +104,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     ):
         result = _stream(app, payload, config)
     _print_result(result)
-    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
+    return _result_code(result)
 
 
 def failed_node_from_error(error: str) -> str:
@@ -212,7 +223,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
         app.update_state(config, patch, as_node=previous)
         result = _stream(app, None, config)
     _print_result(result)
-    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
+    return _result_code(result)
 
 
 def cmd_merge(args: argparse.Namespace) -> int:
@@ -278,6 +289,10 @@ def cmd_merge(args: argparse.Namespace) -> int:
                 workspace.remove(Path(values["gate_worktree"]))
         except wt.WorktreeError:
             pass
+        deploy_cfg = load(project=values.get("repo"))
+        deploy = post_merge.run(
+            deploy_cfg, values["repo"], values.get("base", "main")
+        )
         patch = {
             "status": "merged",
             "merged": True,
@@ -285,10 +300,24 @@ def cmd_merge(args: argparse.Namespace) -> int:
             "needs_human": None,
             "merge_reasons": [],
             "merge_override": True,
+            "post_merge": deploy.get("status", "skipped"),
+            "post_merge_commit": deploy.get("commit", ""),
+            "post_merge_error": deploy.get("error", ""),
         }
+        failed = deploy.get("status") == "failed"
+        if failed:
+            patch["error"] = f"post-merge failed: {deploy.get('error', 'unknown error')}"
         app.update_state(config, patch, as_node="decide")
         nodes_mod._save(Path(values["run_dir"]), {**values, **patch})
         print(f"merged {values.get('pr_url') or pr_number}")
+        if patch.get("post_merge") and patch.get("post_merge") != "skipped":
+            print(
+                f"post-merge: {patch['post_merge']} "
+                f"{patch.get('post_merge_commit', '')}"
+            )
+        if failed:
+            print(f"post-merge failed: {patch['post_merge_error']}")
+            return 1
     return 0
 
 
@@ -392,7 +421,7 @@ def cmd_retry(args: argparse.Namespace) -> int:
         app.update_state(config, patch, as_node=previous)
         result = _stream(app, None, config)
     _print_result(result)
-    return 0 if result.get("status") in {"merged", "pr_open", "needs_human"} else 1
+    return _result_code(result)
 
 
 def cmd_status(_: argparse.Namespace) -> int:

@@ -140,7 +140,7 @@ def test_cmd_merge_merges_a_policy_stop(tmp_path, monkeypatch, capsys):
         def remove(self, path):
             saved.append(("removed", str(path)))
 
-    monkeypatch.setattr(cli, "load", lambda: _Cfg(tmp_path))
+    monkeypatch.setattr(cli, "load", lambda **kwargs: _Cfg(tmp_path))
     monkeypatch.setattr(cli, "build", lambda checkpoint: app)
     monkeypatch.setattr(cli, "_checkpointer", lambda cfg: None)
     monkeypatch.setattr(cli.nodes_mod, "_sync_branch", lambda worktree, base, branch: ("current", ""))
@@ -154,6 +154,7 @@ def test_cmd_merge_merges_a_policy_stop(tmp_path, monkeypatch, capsys):
     assert merged == [("owner/repo", 7)]
     assert app.updates and app.updates[0][0]["status"] == "merged"
     assert app.updates[0][0]["merge_override"] is True
+    assert app.updates[0][0]["post_merge"] == "skipped"
     assert "merged" in capsys.readouterr().out
 
 

@@ -70,6 +70,12 @@ bin/factory kb search my-project "how are migrations run"
    protection requires an up-to-date branch, then applies the merge rule. Small,
    reversible changes merge; everything else gets a deterministic report and the
    `factory:needs-human` label.
+9. After a successful merge, a configured `[projects."<repo>".post_merge]` step
+   fast-forwards the deployment checkout to the merged base and restarts the configured
+   service when a watched path changed. It waits for systemd to report the service active
+   and for the optional health endpoint to answer, then records the commit. A failed
+   deploy is stored as `post_merge_error`, printed, and makes the command exit non-zero;
+   the marker stays on the old commit so the next merge retries.
 
 A `needs_human` stop whose only reasons are the size thresholds (review approved, CI
 green, gate passed) is a policy stop. `factory why <thread>` names it and `factory merge

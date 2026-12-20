@@ -10,6 +10,7 @@ from . import (
     issue as issue_mod,
     merge,
     opencode,
+    post_merge,
     report as report_mod,
     verdict as verdict_mod,
     worktree as wt,
@@ -669,6 +670,16 @@ def decide(state: RunState) -> dict:
     except wt.WorktreeError:
         pass
 
-    updates = {"status": "merged", "merged": True, "merge_reasons": []}
+    deploy = post_merge.run(cfg, state["repo"], state.get("base", "main"))
+    updates = {
+        "status": "merged",
+        "merged": True,
+        "merge_reasons": [],
+        "post_merge": deploy.get("status", "skipped"),
+        "post_merge_commit": deploy.get("commit", ""),
+        "post_merge_error": deploy.get("error", ""),
+    }
+    if deploy.get("status") == "failed":
+        updates["error"] = f"post-merge failed: {deploy.get('error', 'unknown error')}"
     _save(run_dir, {**state, **updates})
     return updates
