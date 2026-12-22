@@ -426,3 +426,31 @@ def test_sync_branch_reports_conflict_and_aborts(monkeypatch, tmp_path):
 def test_sync_branch_current_does_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(nodes.wt, "git", lambda args, cwd=None, timeout=0: "")
     assert nodes._sync_branch(tmp_path, "main", "factory/1-x") == ("current", "")
+
+
+def test_decide_accepts_skipped_gate(monkeypatch, tmp_path):
+    repo = _repo(tmp_path)
+    state = _ready_to_merge_state(tmp_path, repo)
+    state["gate"] = "skipped"
+
+    monkeypatch.setattr(nodes.github, "wait_for_checks", lambda *a, **k: (True, []))
+    merged = []
+    monkeypatch.setattr(
+        nodes.github, "merge_pr", lambda repo_name, number: merged.append((repo_name, number))
+    )
+    monkeypatch.setattr(nodes, "_sync_branch", lambda *a: ("current", ""))
+    monkeypatch.setattr(
+        nodes.merge,
+        "diff_stats",
+        lambda *a: nodes.merge.DiffStats(files=["a.txt"], added=1, deleted=0),
+    )
+    monkeypatch.setattr(nodes.wt, "RepoWorkspace", _FakeWorkspace)
+    monkeypatch.setattr(
+        nodes.post_merge,
+        "run",
+        lambda *a: {"status": "unchanged", "commit": "abc123", "restarted": False},
+    )
+
+    result = nodes.decide(state)
+    assert result["status"] == "merged"
+    assert merged == [("owner/repo", 7)]

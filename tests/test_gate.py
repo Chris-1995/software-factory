@@ -174,3 +174,21 @@ def test_parked_gate_has_its_own_status(tmp_path, monkeypatch):
     result, calls, _ = _run(tmp_path, monkeypatch, script)
     assert result.status == "parked"
     assert not result.ok
+
+
+def test_small_change_skips_gate():
+    from software_factory.merge import DiffStats
+
+    config = Config(raw={"gate": {"min_lines": 200, "min_files": 5}})
+    small = DiffStats(files=["src/a.ts", "src/b.ts"], added=80, deleted=20)
+    assert gate.skip_reason(small, config)
+    assert "100 changed lines in 2 files" in gate.skip_reason(small, config)
+
+    many_lines = DiffStats(files=["src/a.ts"], added=201, deleted=0)
+    assert gate.skip_reason(many_lines, config) is None
+
+    many_files = DiffStats(files=[f"src/{i}.ts" for i in range(6)], added=10, deleted=0)
+    assert gate.skip_reason(many_files, config) is None
+
+    exact_limit = DiffStats(files=[f"src/{i}.ts" for i in range(5)], added=200, deleted=0)
+    assert gate.skip_reason(exact_limit, config)

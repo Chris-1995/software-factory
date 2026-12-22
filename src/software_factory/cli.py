@@ -178,7 +178,7 @@ def continue_plan(values: dict) -> tuple[str, dict] | None:
         or "conflicts with" in reasons
     ):
         return "open_pr", {**base, "status": "pr_open", "draft": False}
-    if values.get("gate") not in {"passed", None, ""} or "gate is" in reasons:
+    if values.get("gate") not in {"passed", "skipped", None, ""} or "gate is" in reasons:
         if "parked" in reasons:
             return None
         return "checks", {**base, "status": "checks_passed", "ci": "passed"}
@@ -242,7 +242,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
         print("already merged")
         return 0
     if values.get("status") != "needs_human" or not report_mod.is_policy_stop(values):
-        message = "factory merge only handles a policy stop (approved, CI green, gate passed, size limits only)"
+        message = "factory merge only handles a policy stop (approved, CI green, gate passed or skipped, size limits only)"
         print(message)
         if values.get("status") == "needs_human":
             print(report_mod.render(report_mod.load_report(values)))

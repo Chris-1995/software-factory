@@ -64,8 +64,11 @@ bin/factory kb search my-project "how are migrations run"
    with <base>` instead of a blank `no checks`; the factory then waits for a human to
    merge the base branch.
 7. Runs the gate on the final commit after CI is green (`no-mistakes axi run --skip
-   push,pr,ci`). When the machine cannot build the repo (`local_build = false`), the
-   gate also skips its local test step.
+   push,pr,ci`). The gate runs only for a ready pull request and only when the change is
+   larger than the gate thresholds (`gate.min_lines`, `gate.min_files`, defaults 200 lines
+   or 5 files). A small change skips no-mistakes and relies on the review and CI; its
+   state records `gate = skipped`. When the machine cannot build the repo
+   (`local_build = false`), the gate also skips its local test step.
 8. Catches the branch up with `origin/<base>` (merge, push, wait for CI) when strict branch
    protection requires an up-to-date branch, then applies the merge rule. Small,
    reversible changes merge; everything else gets a deterministic report and the
@@ -76,6 +79,11 @@ bin/factory kb search my-project "how are migrations run"
    and for the optional health endpoint to answer, then records the commit. A failed
    deploy is stored as `post_merge_error`, printed, and makes the command exit non-zero;
    the marker stays on the old commit so the next merge retries.
+
+A small change at or below both gate thresholds (the same default shape as the
+auto-merge limits, 200 lines and 5 files) skips the expensive no-mistakes gate. no-mistakes
+starts its own managed opencode server and MCP processes; keeping it off small changes
+saves memory on the 4 GB Pi. A change above either threshold gets the full gate.
 
 A `needs_human` stop whose only reasons are the size thresholds (review approved, CI
 green, gate passed) is a policy stop. `factory why <thread>` names it and `factory merge

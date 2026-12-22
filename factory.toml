@@ -34,6 +34,11 @@ retry_delay_seconds = 2
 [gate]
 binary = "no-mistakes"
 skip_steps = "push,pr,ci"
+# no-mistakes only runs for larger changes. At or below both thresholds the
+# change is small: review and CI ran, the gate is skipped and the heavy managed
+# agent server stays off. Above either threshold the gate validates the PR.
+min_lines = 200
+min_files = 5
 
 [merge]
 require_ci = true
@@ -73,6 +78,9 @@ blocked_files = [
 model = "intfloat/multilingual-e5-small"
 model_file = "onnx/model_O4.onnx"
 model_cache = "/mnt/oc-storage/wissensdatenbank/modelle"
+# Shared in-process embedding service of the knowledge base; local model is the fallback.
+# Empty means WDB_EMBED_SOCKET or /run/user/1000/wdb-embedder.sock.
+embed_socket = "/run/user/1000/wdb-embedder.sock"
 dim = 384
 max_chars = 1200
 overlap_chars = 150

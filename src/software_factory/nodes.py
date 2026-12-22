@@ -493,6 +493,34 @@ def gate(state: RunState) -> dict:
     except (github.GhError, wt.WorktreeError, OSError) as exc:
         return {"status": "failed", "error": f"cannot prepare gate checkout: {exc}"}
 
+    if state.get("draft") or not state.get("pr_number"):
+        reason = "no ready pull request (draft or missing PR number)"
+        (run_dir / "gate.log").write_text(f"gate skipped: {reason}\n", encoding="utf-8")
+        updates = {
+            "gate": "skipped",
+            "gate_skip_reason": reason,
+            "gate_worktree": str(gate_worktree),
+            "status": "gated",
+        }
+        _save(run_dir, {**state, **updates})
+        return updates
+
+    try:
+        stats = merge.diff_stats(gate_worktree, f"origin/{state['base']}")
+        small = gate_mod.skip_reason(stats, cfg)
+    except Exception:  # noqa: BLE001 - im Zweifel laeuft die Pruefung
+        small = None
+    if small:
+        (run_dir / "gate.log").write_text(f"gate skipped: {small}\n", encoding="utf-8")
+        updates = {
+            "gate": "skipped",
+            "gate_skip_reason": small,
+            "gate_worktree": str(gate_worktree),
+            "status": "gated",
+        }
+        _save(run_dir, {**state, **updates})
+        return updates
+
     before = wt.git(["rev-parse", "HEAD"], cwd=gate_worktree)
     result = gate_mod.run_gate(gate_worktree, intent, cfg, run_dir / "gate.log")
     after = wt.git(["rev-parse", "HEAD"], cwd=gate_worktree)
@@ -616,7 +644,7 @@ def decide(state: RunState) -> dict:
     if state.get("ci") in {"failed", "missing", "timeout", "conflict"}:
         return stop(state.get("ci_summary") or f"CI is {state.get('ci')}")
 
-    if state.get("gate") != "passed":
+    if state.get("gate") not in {"passed", "skipped"}:
         if state.get("gate") == "parked":
             return stop("gate is parked; inspect with `no-mistakes axi status` and answer it")
         return stop(f"gate is {state.get('gate', 'unknown')}")
@@ -649,7 +677,7 @@ def decide(state: RunState) -> dict:
         cfg,
         approved=state.get("verdict") == "approve",
         draft=bool(state.get("draft")),
-        gate_ok=state.get("gate") == "passed",
+        gate_ok=state.get("gate") in {"passed", "skipped"},
         ci_ok=ci_ok,
     )
     if not decision.allowed:

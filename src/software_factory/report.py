@@ -64,7 +64,7 @@ def reasons_from_state(values: dict) -> list[str]:
             reasons.append(f"{len(must_fix)} must_fix finding(s) open")
     if values.get("ci") in {"failed", "missing", "timeout"}:
         reasons.append(values.get("ci_summary") or f"CI is {values.get('ci')}")
-    if values.get("gate") not in {None, "", "passed", "not run"}:
+    if values.get("gate") not in {None, "", "passed", "skipped", "not run"}:
         reasons.append(f"gate is {values.get('gate')}")
     return reasons
 
@@ -83,7 +83,7 @@ def is_policy_stop(values: dict) -> bool:
         return False
     if values.get("verdict") != "approve" or values.get("draft"):
         return False
-    if values.get("ci") != "passed" or values.get("gate") != "passed":
+    if values.get("ci") != "passed" or values.get("gate") not in {"passed", "skipped"}:
         return False
     reasons = reasons_from_state(values)
     return bool(reasons) and all(_THRESHOLD_RE.match(reason) for reason in reasons)

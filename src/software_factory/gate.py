@@ -17,6 +17,24 @@ from pathlib import Path
 WAIT = "20m"
 
 
+def skip_reason(stats, config) -> str | None:
+    """Return a reason when the change is too small for a no-mistakes pass.
+
+    no-mistakes starts its own managed opencode server and runs review, test,
+    docs and lint with an agent. Small reversible changes do not need that;
+    review and CI already ran. The gate runs only when the change is larger
+    than the configured thresholds (same shape as the auto-merge limit).
+    """
+    min_lines = int(config.get("gate", "min_lines", default=200))
+    min_files = int(config.get("gate", "min_files", default=5))
+    if stats.lines <= min_lines and len(stats.files) <= min_files:
+        return (
+            f"change is small ({stats.lines} changed lines in {len(stats.files)} files; "
+            f"gate runs only above {min_lines} lines or {min_files} files)"
+        )
+    return None
+
+
 def _skip_steps(config) -> str:
     skip = str(config.get("gate", "skip_steps", default="push,pr,ci"))
     steps = [part.strip() for part in skip.split(",") if part.strip()]
