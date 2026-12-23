@@ -426,7 +426,7 @@ def check_ci(state: RunState) -> dict:
         f"{item.get('name')}={item.get('bucket')}" for item in items
     ) or "no checks reported"
     if not items:
-        mergeable, _ = github.pr_merge_state(state["repo"], pr_number)
+        mergeable, _ = github.wait_for_merge_state(state["repo"], pr_number)
         if mergeable == "CONFLICTING":
             updates = {
                 "ci": "conflict",

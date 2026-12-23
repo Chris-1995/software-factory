@@ -134,3 +134,33 @@ def test_add_label_creates_the_label_and_adds_it(monkeypatch):
     assert "name=factory:needs-human" in calls[0]
     assert calls[1][:5] == ["gh", "api", "-X", "POST", "repos/o/r/issues/7/labels"]
     assert "labels[]=factory:needs-human" in calls[1]
+
+
+def test_wait_for_merge_state_waits_for_a_definite_answer(monkeypatch):
+    answers = iter(
+        [("UNKNOWN", "UNKNOWN"), ("UNKNOWN", "UNKNOWN"), ("MERGEABLE", "CLEAN")]
+    )
+    calls = []
+
+    def fake_state(repo, number):
+        calls.append((repo, number))
+        return next(answers)
+
+    monkeypatch.setattr(github, "pr_merge_state", fake_state)
+    monkeypatch.setattr(github.time, "sleep", lambda seconds: None)
+
+    assert github.wait_for_merge_state("o/r", 7, timeout_seconds=10) == (
+        "MERGEABLE",
+        "CLEAN",
+    )
+    assert calls == [("o/r", 7)] * 3
+
+
+def test_wait_for_merge_state_returns_unknown_after_timeout(monkeypatch):
+    monkeypatch.setattr(github, "pr_merge_state", lambda repo, number: ("UNKNOWN", "UNKNOWN"))
+    monkeypatch.setattr(github.time, "sleep", lambda seconds: None)
+
+    assert github.wait_for_merge_state("o/r", 7, timeout_seconds=0) == (
+        "UNKNOWN",
+        "UNKNOWN",
+    )

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -413,6 +414,25 @@ def pr_merge_state(repo: str, number: int) -> tuple[str, str]:
     except json.JSONDecodeError:
         return "", ""
     return str(data.get("mergeable") or ""), str(data.get("mergeStateStatus") or "")
+
+
+def wait_for_merge_state(
+    repo: str, number: int, timeout_seconds: float = 60, interval: float = 3
+) -> tuple[str, str]:
+    """Poll until GitHub has computed the merge state, not UNKNOWN.
+
+    Right after a push GitHub reports mergeable=UNKNOWN while it recomputes. Acting on
+    that stale state makes a healthy pull request look conflicting (or look like it has
+    no checks), so callers wait for a definite answer first.
+    """
+    deadline = time.time() + timeout_seconds
+    while True:
+        mergeable, status = pr_merge_state(repo, number)
+        if mergeable not in ("", "UNKNOWN"):
+            return mergeable, status
+        if time.time() >= deadline:
+            return mergeable, status
+        time.sleep(interval)
 
 
 def wait_for_checks(
