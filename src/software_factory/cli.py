@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -321,6 +322,17 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def _dbus_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if env.get("DBUS_SESSION_BUS_ADDRESS") and env.get("XDG_RUNTIME_DIR"):
+        return env
+    uid = os.getuid()
+    runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{uid}"
+    env.setdefault("XDG_RUNTIME_DIR", runtime)
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+    return env
+
+
 def _detach_batch(args: argparse.Namespace) -> int:
     if shutil.which("systemd-run") is None:
         print("systemd-run is not installed; run `factory batch` without --detach")
@@ -346,7 +358,7 @@ def _detach_batch(args: argparse.Namespace) -> int:
         f"--property=WorkingDirectory={PACKAGE_ROOT}",
         *child,
     ]
-    proc = subprocess.run(command, capture_output=True, text=True)
+    proc = subprocess.run(command, capture_output=True, text=True, env=_dbus_env())
     if proc.returncode != 0:
         print((proc.stderr or proc.stdout or "systemd-run failed").strip())
         return 1

@@ -232,8 +232,8 @@ def test_cmd_batch_runs_issues_in_order(monkeypatch):
 def test_detach_batch_uses_systemd_run(tmp_path, monkeypatch):
     commands = []
 
-    def fake_systemd(command, capture_output=True, text=True):
-        commands.append(command)
+    def fake_systemd(command, capture_output=True, text=True, env=None):
+        commands.append((command, env))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/systemd-run")
@@ -245,8 +245,10 @@ def test_detach_batch_uses_systemd_run(tmp_path, monkeypatch):
     )
 
     assert code == 0
-    command = commands[0]
+    command, env = commands[0]
     assert command[0] == "systemd-run"
     assert "--user" in command and "--collect" in command
     assert "batch" in command and "--rounds" in command and "6" in command
     assert any(part.startswith("--property=StandardOutput=append:") for part in command)
+    assert env["XDG_RUNTIME_DIR"]
+    assert env["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=")
