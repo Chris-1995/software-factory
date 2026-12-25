@@ -94,10 +94,15 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     state = app.get_state(config)
     if state.values and not args.restart:
-        print(f"resuming {thread}")
-        payload = None
-        if getattr(args, "rounds", None):
-            app.update_state(config, {"max_rounds": int(args.rounds)})
+        stuck = not state.next and state.values.get("status") in {"ready", "issue_loaded"}
+        if stuck:
+            print(f"restarting stuck {thread} (status {state.values.get('status')}, no checkpoint)")
+            payload = {"issue_url": args.issue}
+        else:
+            print(f"resuming {thread}")
+            payload = None
+            if getattr(args, "rounds", None):
+                app.update_state(config, {"max_rounds": int(args.rounds)})
     else:
         payload = {"issue_url": args.issue}
     with SlotLimiter(
@@ -394,6 +399,15 @@ def cmd_resume(args: argparse.Namespace) -> int:
     config = {"configurable": {"thread_id": thread}}
     state = app.get_state(config)
     if not state.next:
+        if state.values.get("status") in {"ready", "issue_loaded"} and state.values.get("issue_url"):
+            print(f"restarting stuck {thread} (status {state.values.get('status')}, no checkpoint)")
+            payload = {"issue_url": state.values["issue_url"]}
+            with SlotLimiter(
+                cfg.state_dir, thread, limit=cfg.max_parallel, command="resume"
+            ):
+                result = _stream(app, payload, config)
+            _print_result(result)
+            return _result_code(result)
         _print_result(state.values)
         if state.values.get("status") == "failed":
             print(f"run stopped at a failed node; try `factory retry {thread}`")
