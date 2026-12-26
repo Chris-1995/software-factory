@@ -93,9 +93,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     config = {"configurable": {"thread_id": thread}}
 
     state = app.get_state(config)
+    plan: tuple[str, dict] | None = None
     if state.values and not args.restart:
-        stuck = not state.next and state.values.get("status") in {"ready", "issue_loaded"}
-        if stuck:
+        status = state.values.get("status")
+        stuck = not state.next and status in {"ready", "issue_loaded"}
+        if status == "failed":
+            # `resume` on a failed run does nothing: there is no next node. Rewind
+            # to the predecessor of the failed one, the same plan `factory retry` uses.
+            plan = retry_plan(state.values)
+            if plan is None:
+                _print_result(state.values)
+                print(
+                    "failed run cannot be retried automatically; failed node: "
+                    + (state.values.get("failed_node") or "unknown")
+                )
+                return 1
+            print(f"retrying failed node from {plan[0]}")
+            payload = None
+        elif stuck:
             print(f"restarting stuck {thread} (status {state.values.get('status')}, no checkpoint)")
             payload = {"issue_url": args.issue}
         else:
@@ -108,6 +123,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     with SlotLimiter(
         cfg.state_dir, thread, limit=cfg.max_parallel, command="run"
     ):
+        if plan is not None:
+            app.update_state(config, plan[1], as_node=plan[0])
         result = _stream(app, payload, config)
     _print_result(result)
     return _result_code(result)

@@ -37,6 +37,44 @@ def available(binary: str = "opencode") -> bool:
     return shutil.which(binary) is not None
 
 
+def list_models(binary: str = "opencode", timeout: float = 30.0) -> list[str]:
+    """The models opencode offers right now; [] when the listing fails."""
+    try:
+        proc = subprocess.run(
+            [binary, "models"], capture_output=True, text=True, timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def pick_free_model(models: list[str], preferred: str) -> str | None:
+    """First free model from the preferred provider, else the first free one."""
+    provider = preferred.split("/", 1)[0] if "/" in preferred else ""
+    free = [name for name in models if name.endswith("-free")]
+    same = [name for name in free if name.split("/", 1)[0] == provider]
+    return (same or free or [None])[0]
+
+
+def resolve_model(preferred: str, binary: str = "opencode") -> str:
+    """Preferred model when opencode lists it, else a free model it does list.
+
+    A model that vanished from the subscription (\"Model unavailable\") would fail
+    every run at the first agent call; checking the listing first turns that into a
+    working free model, or leaves the configured name so the error still names it.
+    """
+    models = list_models(binary)
+    if not models or preferred in models:
+        return preferred
+    free = pick_free_model(models, preferred)
+    if free is None:
+        return preferred
+    print(f"model {preferred} is not listed; using free model {free}", flush=True)
+    return free
+
+
 def run(
     role: str,
     prompt: str,
@@ -50,6 +88,7 @@ def run(
     retry_delay: float = 2.0,
 ) -> AgentResult:
     """Write the prompt to disk and let opencode work on it inside `cwd`."""
+    model = resolve_model(model, binary)
     result = _run_once(role, prompt, cwd, model, run_dir, timeout_minutes, binary, standalone)
     attempts = 0
     while is_transient(result) and attempts < retries:

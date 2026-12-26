@@ -252,3 +252,63 @@ def test_detach_batch_uses_systemd_run(tmp_path, monkeypatch):
     assert any(part.startswith("--property=StandardOutput=append:") for part in command)
     assert env["XDG_RUNTIME_DIR"]
     assert env["DBUS_SESSION_BUS_ADDRESS"].startswith("unix:path=")
+
+
+def test_cmd_run_retries_a_failed_checkpoint(tmp_path, monkeypatch, capsys):
+    values = {
+        "status": "failed",
+        "failed_node": "implement",
+        "error": "implementation failed: Model unavailable: opencode-go/gone",
+        "issue_url": "https://github.com/owner/repo/issues/1",
+    }
+    app = _FakeApp(values)
+    streamed = []
+
+    def fake_stream(app_, payload, config):
+        streamed.append(payload)
+        return {"status": "pr_open"}
+
+    monkeypatch.setattr(cli, "load", lambda: _Cfg(tmp_path))
+    monkeypatch.setattr(cli, "build", lambda checkpoint: app)
+    monkeypatch.setattr(cli, "_checkpointer", lambda cfg: None)
+    monkeypatch.setattr(cli, "_stream", fake_stream)
+
+    code = cli.cmd_run(
+        SimpleNamespace(
+            issue="https://github.com/owner/repo/issues/1",
+            restart=False,
+            rounds=None,
+        )
+    )
+
+    assert code == 0
+    patch, as_node = app.updates[0]
+    assert as_node == "prepare"
+    assert patch["status"] == "ready"
+    assert streamed == [None]
+    assert "retrying failed node from prepare" in capsys.readouterr().out
+
+
+def test_cmd_run_gives_up_on_a_failure_without_a_retry_plan(tmp_path, monkeypatch, capsys):
+    values = {
+        "status": "failed",
+        "failed_node": "",
+        "error": "something unexpected",
+        "issue_url": "https://github.com/owner/repo/issues/1",
+    }
+    app = _FakeApp(values)
+    monkeypatch.setattr(cli, "load", lambda: _Cfg(tmp_path))
+    monkeypatch.setattr(cli, "build", lambda checkpoint: app)
+    monkeypatch.setattr(cli, "_checkpointer", lambda cfg: None)
+
+    code = cli.cmd_run(
+        SimpleNamespace(
+            issue="https://github.com/owner/repo/issues/1",
+            restart=False,
+            rounds=None,
+        )
+    )
+
+    assert code == 1
+    assert app.updates == []
+    assert "cannot be retried automatically" in capsys.readouterr().out

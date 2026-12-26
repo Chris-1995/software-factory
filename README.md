@@ -80,6 +80,12 @@ bin/factory kb search my-project "how are migrations run"
    deploy is stored as `post_merge_error`, printed, and makes the command exit non-zero;
    the marker stays on the old commit so the next merge retries.
 
+Before every agent call the factory checks `opencode models`: the configured model is
+used when the subscription lists it, otherwise the first free model from the same
+provider (else any `-free` model) and the switch is printed. A run that stopped as
+`failed` is retried by `factory run` or `factory retry` from the failed node; a failed
+node's predecessor runs again, so the reason is visible in `run.json`.
+
 A small change at or below both gate thresholds (the same default shape as the
 auto-merge limits, 200 lines and 5 files) skips the expensive no-mistakes gate. no-mistakes
 starts its own managed opencode server and MCP processes; keeping it off small changes

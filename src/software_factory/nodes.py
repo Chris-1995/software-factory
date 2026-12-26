@@ -33,6 +33,7 @@ def run_dir_for(cfg, thread: str) -> Path:
 
 def _save(run_dir: Path, state: dict) -> None:
     safe = {key: value for key, value in state.items() if isinstance(value, (str, int, float, bool, list, dict, type(None)))}
+    run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "run.json").write_text(
         json.dumps(safe, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

@@ -36,6 +36,7 @@ class SlotLimiter:
         self.stream = stream
         self.slot: int | None = None
         self._fd: int | None = None
+        self._thread_fd: int | None = None
 
     def _print(self, message: str) -> None:
         out = self.stream or sys.stdout
@@ -71,9 +72,30 @@ class SlotLimiter:
             f"(waited {int(waited)} s, Ctrl+C cancels)"
         )
 
+    def _lock_thread(self, slots_dir: Path) -> None:
+        """One process per thread: starting the same run twice waits for the first."""
+        path = slots_dir / f"thread-{self.thread}.lock"
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        announced = False
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._thread_fd = fd
+                    return
+                except OSError:
+                    if not announced:
+                        self._print(f"[slots] {self.thread} is already running; waiting for it to finish")
+                        announced = True
+                    time.sleep(self.poll_seconds)
+        except BaseException:
+            os.close(fd)
+            raise
+
     def __enter__(self) -> "SlotLimiter":
         slots_dir = self.state_dir / "slots"
         slots_dir.mkdir(parents=True, exist_ok=True)
+        self._lock_thread(slots_dir)
         started = time.monotonic()
         waited_reported = False
         last_announce = 0.0
@@ -119,6 +141,12 @@ class SlotLimiter:
                 os.close(self._fd)
         self._fd = None
         self.slot = None
+        if self._thread_fd is not None:
+            try:
+                fcntl.flock(self._thread_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self._thread_fd)
+        self._thread_fd = None
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self._release()

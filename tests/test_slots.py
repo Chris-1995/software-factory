@@ -57,3 +57,30 @@ def test_released_slot_can_be_reused(tmp_path):
 def test_max_parallel_defaults_to_two():
     assert Config(raw={"run": {}}).max_parallel == 2
     assert Config(raw={"run": {"max_parallel": 3}}).max_parallel == 3
+
+
+def test_second_process_for_the_same_thread_waits(tmp_path):
+    out = io.StringIO()
+    first = SlotLimiter(tmp_path, "run-1", limit=2, poll_seconds=0.02, stream=out)
+    first.__enter__()
+    acquired = threading.Event()
+
+    def second():
+        with SlotLimiter(tmp_path, "run-1", limit=2, poll_seconds=0.02, stream=out):
+            acquired.set()
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    try:
+        assert not acquired.wait(0.2)
+        assert "run-1 is already running" in out.getvalue()
+        first.__exit__(None, None, None)
+        assert acquired.wait(2)
+        thread.join(2)
+        assert not thread.is_alive()
+    finally:
+        if thread.is_alive():
+            first.__exit__(None, None, None)
+            thread.join(2)
+        if first.slot is not None:
+            first.__exit__(None, None, None)
