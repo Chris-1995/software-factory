@@ -16,7 +16,7 @@ from .config import PACKAGE_ROOT, load
 from .graph import build
 from .models import RunState
 from .slots import SlotLimiter
-from . import github, post_merge, report as report_mod
+from . import doctor, github, post_merge, report as report_mod
 from . import nodes as nodes_mod
 from . import worktree as wt
 
@@ -499,6 +499,21 @@ def cmd_status(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    cfg = load()
+    states = doctor.checkpoint_states(cfg)
+    repaired = doctor.sync_run_files(cfg, states, dry_run=bool(getattr(args, "dry_run", False)))
+    for thread in repaired:
+        prefix = "would repair" if getattr(args, "dry_run", False) else "repaired"
+        print(f"{prefix} {thread}/run.json from the checkpoint")
+    problems = doctor.model_problems(cfg)
+    for line in problems:
+        print(line)
+    if not repaired and not problems:
+        print("ok: run files match the checkpoints, every role model is listed or has a free fallback")
+    return 1 if problems else 0
+
+
 def cmd_why(args: argparse.Namespace) -> int:
     cfg = load()
     thread = args.thread
@@ -602,6 +617,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("status", help="list runs")
     status.set_defaults(func=cmd_status)
+
+    check = sub.add_parser("check", help="sync run files with the checkpoints and check the models")
+    check.add_argument("--dry-run", action="store_true", help="only report, repair nothing")
+    check.set_defaults(func=cmd_check)
 
     why = sub.add_parser("why", help="show why a run stopped for a human")
     why.add_argument("thread")

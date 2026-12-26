@@ -33,6 +33,7 @@ bin/factory run https://github.com/owner/repo/issues/42
 bin/factory run https://github.com/owner/repo/issues/42 --rounds 6
 bin/factory batch --detach https://github.com/owner/repo/issues/42 https://github.com/owner/repo/issues/43
 bin/factory status
+bin/factory check
 bin/factory why owner__repo-42
 bin/factory resume owner__repo-42
 bin/factory retry owner__repo-42
@@ -108,7 +109,11 @@ Every run writes to `~/.local/state/software-factory/runs/<thread>/`:
 - `review-<n>.json`, `pr-body.md`
 
 The LangGraph checkpoint is `~/.local/state/software-factory/checkpoints.sqlite`.
-`factory resume` continues from it. A run can outlast a shell or session timeout; after
+`factory resume` continues from it. `factory check` compares every checkpoint with its
+`run.json`: a missing run file, or a run the checkpoint knows as `failed` while the file
+says otherwise, is rewritten from the checkpoint, and role models that opencode does not
+list without a free fallback are reported. `factory-watch` runs it at the start of every
+tick and shows the report as `check`. A run can outlast a shell or session timeout; after
 the process stops, `factory resume <thread>` picks up from the last finished node.
 
 ## Project knowledge
