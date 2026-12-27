@@ -195,11 +195,28 @@ def continue_plan(values: dict) -> tuple[str, dict] | None:
         return "open_pr", {**base, "status": "pr_open", "draft": False}
     if values.get("ci") == "failed" or "ci is not green" in reasons:
         return "checks", {**base, "status": "checks_failed", "ci": "failed"}
-    if (
-        values.get("ci") in {"missing", "timeout", "conflict"}
-        or "no checks" in reasons
-        or "conflicts with" in reasons
-    ):
+    if values.get("ci") == "conflict" or "conflicts with" in reasons:
+        # open_pr pushes what is in the worktree; it does not merge the base
+        # branch. Only the implementer resolves the conflict, so the run goes
+        # back through implement with the conflict as its finding.
+        return "prepare", {
+            **base,
+            "status": "ready",
+            "findings": [
+                {
+                    "severity": "must_fix",
+                    "title": "Resolve the conflicts with the base branch",
+                    "detail": (
+                        f"The pull request conflicts with {values.get('base', 'main')}. "
+                        f"Run `git fetch origin` and `git merge origin/{values.get('base', 'main')}` "
+                        "in the worktree, resolve every conflict keeping both sides' "
+                        "semantics, tests and docs, and leave the resolved files in the "
+                        "working tree. Do not commit."
+                    ),
+                }
+            ],
+        }
+    if values.get("ci") in {"missing", "timeout"} or "no checks" in reasons:
         return "open_pr", {**base, "status": "pr_open", "draft": False}
     if values.get("gate") not in {"passed", "skipped", None, ""} or "gate is" in reasons:
         if "parked" in reasons:

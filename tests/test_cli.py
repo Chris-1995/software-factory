@@ -57,6 +57,34 @@ def test_continue_plan_merge_failed_goes_through_open_pr():
     assert patch["status"] == "pr_open"
 
 
+def test_continue_plan_conflict_goes_back_to_implement():
+    previous, patch = cli.continue_plan(
+        {
+            "status": "needs_human",
+            "verdict": "approve",
+            "ci": "conflict",
+            "base": "main",
+            "error": "PR conflicts with main: merge it into the branch, resolve and push",
+        }
+    )
+    assert previous == "prepare"
+    assert patch["status"] == "ready"
+    assert "conflicts with main" in patch["findings"][0]["detail"]
+
+
+def test_continue_plan_missing_checks_goes_through_open_pr():
+    previous, patch = cli.continue_plan(
+        {
+            "status": "needs_human",
+            "verdict": "approve",
+            "ci": "missing",
+            "error": "CI has no checks",
+        }
+    )
+    assert previous == "open_pr"
+    assert patch["status"] == "pr_open"
+
+
 def test_continue_plan_policy_stop_is_left_to_merge():
     values = {
         "status": "needs_human",
