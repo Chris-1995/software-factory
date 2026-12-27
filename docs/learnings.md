@@ -141,3 +141,9 @@ Batch retrospective. Format: problem, what happened, fix or proposed fix.
 | Failed runs were invisible to `factory status` and factory-watch | After the model failure of 2026-12-23 runs #168, #184 and #202 had a failed checkpoint but no `run.json`; `factory check` now rewrites such files from the checkpoint (only in that direction: a merged run with an old needs_human checkpoint stays merged) and reports role models without a free fallback. factory-watch calls it at the start of every tick | Run files follow the checkpoint for failures, never backwards for merges |
 | The same run started twice | `factory-watch` could start an issue again while its retry waited in the slot queue; the slot limiter only counted busy slots, not threads | `SlotLimiter` holds a `flock` per thread in `slots/thread-<thread>.lock`, so a second process for the same run waits for the first |
 | Config drifted from the chosen model | `factory.toml` moved to `iceman-contributor-free` on 2026-12-24 while the chosen model is `opencode-go/deepseek-v4.1-flash` | The model stays in config; the preflight makes a missing model visible in the log instead of failing every run |
+
+## 2026-12-27, policy stop whose branch conflicts with main
+
+| Problem | What happened | Lesson / fix |
+|---|---|---|
+| A policy-stopped run could not be merged because its branch conflicted with `origin/main` | `factory merge` printed the conflict and returned 1 without touching the run state; the run stayed a policy stop, so `factory continue` answered "merge it with `factory merge`" and the run stayed stuck. Runs #214 (PR #238) and #215 (PR #239) hit this | `cmd_merge` now writes the conflict shape on the run (`ci=conflict`, `needs_human=None`, `error=PR conflicts with main: ...`) and tells to `factory continue`, which sends the implementer to merge `origin/main` and resolve the conflicts |

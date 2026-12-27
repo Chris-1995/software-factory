@@ -186,6 +186,39 @@ def test_cmd_merge_merges_a_policy_stop(tmp_path, monkeypatch, capsys):
     assert "merged" in capsys.readouterr().out
 
 
+def test_cmd_merge_leaves_a_conflict_for_continue(tmp_path, monkeypatch, capsys):
+    values = _policy_values(tmp_path)
+    app = _FakeApp(values)
+    saved = []
+
+    monkeypatch.setattr(cli, "load", lambda **kwargs: _Cfg(tmp_path))
+    monkeypatch.setattr(cli, "build", lambda checkpoint: app)
+    monkeypatch.setattr(cli, "_checkpointer", lambda cfg: None)
+    monkeypatch.setattr(
+        cli.nodes_mod,
+        "_sync_branch",
+        lambda worktree, base, branch: (
+            "conflict",
+            "branch conflicts with origin/main: merge main into the branch, resolve the conflicts and push",
+        ),
+    )
+    monkeypatch.setattr(cli.nodes_mod, "_save", lambda run_dir, state: saved.append(state))
+
+    code = cli.cmd_merge(SimpleNamespace(thread="owner__repo-1"))
+
+    assert code == 1
+    patch, node = app.updates[0]
+    assert node == "decide"
+    assert patch["status"] == "needs_human"
+    assert patch["ci"] == "conflict"
+    assert patch["needs_human"] is None
+    assert saved and saved[0]["ci"] == "conflict"
+    previous, plan = cli.continue_plan({**values, **patch})
+    assert previous == "prepare"
+    assert plan["status"] == "ready"
+    assert "conflicts with main" in plan["findings"][0]["detail"]
+
+
 def test_cmd_merge_refuses_a_blocker_stop(tmp_path, monkeypatch, capsys):
     values = _policy_values(tmp_path)
     values["error"] = "gate is parked"

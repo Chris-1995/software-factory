@@ -298,7 +298,23 @@ def cmd_merge(args: argparse.Namespace) -> int:
         sync_state, detail = nodes_mod._sync_branch(
             worktree, values["base"], values["branch"]
         )
-        if sync_state in {"conflict", "failed"}:
+        if sync_state == "conflict":
+            # The branch cannot be caught up on its own. Leave the run in the
+            # conflict shape `factory continue` knows, so the implementer merges
+            # the base branch and resolves it.
+            patch = {
+                "status": "needs_human",
+                "ci": "conflict",
+                "ci_summary": detail,
+                "error": f"PR conflicts with {values.get('base', 'main')}: merge it into the branch, resolve and push",
+                "needs_human": None,
+            }
+            app.update_state(config, patch, as_node="decide")
+            nodes_mod._save(Path(values["run_dir"]), {**values, **patch})
+            print(detail)
+            print(f"run left on the conflict; continue it with `factory continue {thread}`")
+            return 1
+        if sync_state == "failed":
             print(detail)
             return 1
         if sync_state == "merged":
