@@ -7,9 +7,9 @@ workspaces = "/mnt/oc-storage/factory"
 state = "~/.local/state/software-factory"
 
 [models]
-implementer = "opencode-go/deepseek-v4.1-flash"
-reviewer = "opencode-go/deepseek-v4.1-flash"
-gate = "opencode-go/deepseek-v4.1-flash"
+implementer = "opencode-go/iceman-contributor-free"
+reviewer = "opencode-go/iceman-contributor-free"
+gate = "opencode-go/iceman-contributor-free"
 
 [run]
 # Six rounds approved for the 2026-12-20 agent-everywhere batch.
