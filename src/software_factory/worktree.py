@@ -62,6 +62,17 @@ class RepoWorkspace:
         with self._locked():
             if not self.bare.exists():
                 _git(["clone", "--bare", self.clone_url, str(self.bare)])
+            # A bare clone has no fetch refspec; without it `push --force-with-lease`
+            # cannot map the branch to its remote-tracking ref and rejects with "stale info".
+            _git(
+                [
+                    "--git-dir",
+                    str(self.bare),
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/*:refs/remotes/origin/*",
+                ]
+            )
             _git(
                 [
                     "--git-dir",
